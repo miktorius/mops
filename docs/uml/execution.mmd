@@ -1,0 +1,127 @@
+classDiagram
+    direction TB
+    class ProcessController {
+        -ProcessService service
+        -ProcessEngine engine
+        -Catalog catalog
+        +command(String source) Result
+        +instances() List~Instance~
+        +model() Configuration
+        +objects() Collection~DomainObject~
+    }
+    class ProcessService {
+        -ProcessEngine engine
+        -AuditLog audit
+        -JsonMapper mapper
+        +sendJson(String source) Result
+        +send(Object message) Result
+    }
+    class Command {
+        <<interface>>
+        +execute(ProcessEngine engine) Instance
+    }
+    class Start {
+        <<record>>
+        -String user
+        -String object
+        +execute(ProcessEngine engine) Instance
+    }
+    class CommandAction["ProcessService.Action"] {
+        <<record>>
+        -String user
+        -String object
+        -String action
+        +execute(ProcessEngine engine) Instance
+    }
+    class Result {
+        <<record>>
+        -Object command
+        -String user
+        -String object
+        -String stateBefore
+        -String stateAfter
+        -String result
+        -String reason
+    }
+    class ProcessEngine {
+        -Catalog catalog
+        -Map~String,Instance~ instances
+        -Map~Transition,Expression~ conditions
+        +execute(String type, String userId, String objectId, String action) Instance
+        +instance(String objectId) Instance
+        +instances() List~Instance~
+    }
+    class Catalog {
+        -Configuration configuration
+        -Map~String,ObjectClass~ classes
+        -Map~String,User~ users
+        -Map~String,Map~ resolvedParameters
+        -Map~String,DomainObject~ objects
+        -Map~String,Template~ templates
+        +parameters(String classId) Map
+        +object(String objectId) DomainObject
+        +user(String userId) User
+        +template(String classId) Template
+        +objects() Collection~DomainObject~
+        +configuration() Configuration
+        +isA(String actualClassId, String expectedClassId) boolean
+        +isComposition(Parameter parameter) boolean
+        +list(List values) List
+        +index(List items, Function identifier) Map
+    }
+    class Conditions {
+        -Catalog catalog
+        -Map~String,Function~ aggregates
+        +compile(Template template, List condition) Expression
+        +validate(Predicate predicate) void
+    }
+    class Expression {
+        <<interface>>
+        +evaluate(DomainObject object) boolean
+    }
+    class AggregateFunction["Function"] {
+        <<interface>>
+        +apply(List~Boolean~ results) Boolean
+    }
+    class AuditLog {
+        <<interface>>
+        +write(Result entry) void
+    }
+    class JsonLines {
+        -BufferedWriter writer
+        -JsonMapper mapper
+        +write(Result entry) void
+        +close() void
+    }
+    class AutoCloseable {
+        <<interface>>
+        +close() void
+    }
+    class BufferedWriter
+    class Instance
+    ProcessController --> ProcessService
+    ProcessController --> ProcessEngine
+    ProcessController --> Catalog
+    ProcessService --> ProcessEngine
+    ProcessService --> AuditLog
+    ProcessService --> Command
+    ProcessService --> Start
+    ProcessService --> CommandAction
+    ProcessService --> Result
+    Start --|> Command
+    CommandAction --|> Command
+    Start --> ProcessEngine
+    CommandAction --> ProcessEngine
+    ProcessEngine --> Catalog
+    ProcessEngine --> Instance
+    ProcessEngine --> Expression
+    ProcessEngine --> Conditions
+    Conditions --> Catalog
+    Conditions --> AggregateFunction
+    Conditions --> Expression
+    JsonLines --|> AuditLog
+    JsonLines --|> AutoCloseable
+    AuditLog --> Result
+    JsonLines *-- BufferedWriter
+
+

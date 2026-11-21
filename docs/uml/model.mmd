@@ -1,0 +1,116 @@
+classDiagram
+    direction TB
+    class Configuration {
+        <<record>>
+        -List~ObjectClass~ classes
+        -List~DomainObject~ objects
+        -List~Role~ roles
+        -List~User~ users
+        -List~Template~ processes
+    }
+    class ObjectClass {
+        <<record>>
+        -String id
+        -String title
+        -String parent
+        -List~Parameter~ parameters
+    }
+    class Parameter {
+        <<record>>
+        -String id
+        -String title
+        -String type
+        -BigDecimal min
+        -BigDecimal max
+        -Object defaultValue
+        -Integer quantityMin
+        -Integer quantityMax
+    }
+    class DomainObject {
+        <<record>>
+        -String id
+        -String classId
+        -Map~String,Object~ values
+    }
+    class Role {
+        <<record>>
+        -String id
+        -String title
+    }
+    class User {
+        <<record>>
+        -String id
+        -String name
+        -List~String~ roles
+    }
+    class Template {
+        <<record>>
+        -String process
+        -String title
+        -String classId
+        -List~String~ createRoles
+        -List~Action~ actions
+        -List~Predicate~ predicates
+        -List~State~ states
+        -List~Transition~ transitions
+    }
+    class Action {
+        <<record>>
+        -String id
+        -String title
+    }
+    class State {
+        <<record>>
+        -String id
+        -String title
+        -boolean initial
+        -boolean terminal
+        -List~String~ roles
+    }
+    class Predicate {
+        <<record>>
+        -String id
+        -String parameter
+        -String operator
+        -Object value
+        -String aggregate
+        -String classId
+    }
+    class Transition {
+        <<record>>
+        -String from
+        -String action
+        -String to
+        -List~List~ condition
+    }
+    class Instance {
+        <<record>>
+        -String object
+        -String template
+        -String state
+    }
+    Configuration --> ObjectClass
+    Configuration --> DomainObject
+    Configuration --> Role
+    Configuration --> User
+    Configuration --> Template
+    ObjectClass --> Parameter
+    ObjectClass --> ObjectClass
+    Parameter --> ObjectClass
+    DomainObject --> ObjectClass
+    DomainObject --> DomainObject
+    User --> Role
+    Template --> ObjectClass
+    Template --> Role
+    Template --> Action
+    Template --> Predicate
+    Template --> State
+    Template --> Transition
+    State --> Role
+    Predicate --> ObjectClass
+    Transition --> State
+    Transition --> Action
+    Transition --> Predicate
+    Instance --> DomainObject
+    Instance --> Template
+    Instance --> State
