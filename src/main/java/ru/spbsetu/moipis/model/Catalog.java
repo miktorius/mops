@@ -39,6 +39,15 @@ public final class Catalog {
             resolveParameters(classId, new HashSet<>());
         }
         loadObjects(configuration.objects());
+        for (DomainObject object : objects.values()) {
+            if (object.links() != null) {
+                object.links().forEach((name, targets) -> {
+                    if (targets == null || !objects.keySet().containsAll(targets)) {
+                        throw new IllegalArgumentException("Invalid link: " + object.id() + "." + name);
+                    }
+                });
+            }
+        }
         loadTemplates(configuration.processes());
     }
 
@@ -83,7 +92,7 @@ public final class Catalog {
             }
 
             var loadedObject = new DomainObject(
-                    object.id(), object.classId(), Collections.unmodifiableMap(values));
+                    object.id(), object.classId(), Collections.unmodifiableMap(values), object.links());
             if (objects.putIfAbsent(object.id(), loadedObject) != null) {
                 throw new IllegalArgumentException("Duplicate object: " + object.id());
             }

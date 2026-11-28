@@ -15,26 +15,31 @@ classDiagram
         -JsonMapper mapper
         +sendJson(String source) Result
         +send(Object message) Result
+        -step(...) Result
     }
     class Command {
         <<interface>>
-        +execute(ProcessEngine engine) Instance
+        +execute(ProcessEngine engine) List~Event~
     }
     class Start {
         <<record>>
         -String user
         -String object
-        +execute(ProcessEngine engine) Instance
+        +execute(ProcessEngine engine) List~Event~
     }
     class CommandAction["ProcessService.Action"] {
         <<record>>
         -String user
         -String object
         -String action
-        +execute(ProcessEngine engine) Instance
+        +execute(ProcessEngine engine) List~Event~
     }
     class Result {
         <<record>>
+        -UUID id
+        -UUID parentId
+        -String kind
+        -Event event
         -Object command
         -String user
         -String object
@@ -47,7 +52,9 @@ classDiagram
         -Catalog catalog
         -Map~String,Instance~ instances
         -Map~Transition,Expression~ conditions
-        +execute(String type, String userId, String objectId, String action) Instance
+        +execute(String type, String userId, String objectId, String action) List~Event~
+        +deliver(Event event) List~Event~
+        -transition(...) List~Event~
         +instance(String objectId) Instance
         +instances() List~Instance~
     }
@@ -73,6 +80,7 @@ classDiagram
         -Catalog catalog
         -Map~String,Function~ aggregates
         +compile(Template template, List condition) Expression
+        +compile(Template template, List condition, Function instances) Expression
         +validate(Predicate predicate) void
     }
     class Expression {
@@ -99,6 +107,26 @@ classDiagram
     }
     class BufferedWriter
     class Instance
+    class DomainObject
+    class Event {
+        <<record>>
+        -String event
+        -String source
+        -String recipient
+    }
+    class Pending {
+        <<record>>
+        -Event event
+        -UUID parentId
+    }
+    class LookupFunction["Function (поиск процесса)"] {
+        <<interface>>
+        +apply(String objectId) Instance
+    }
+    class Supplier {
+        <<interface>>
+        +get() List~Event~
+    }
     ProcessController --> ProcessService
     ProcessController --> ProcessEngine
     ProcessController --> Catalog
@@ -123,5 +151,15 @@ classDiagram
     JsonLines --|> AutoCloseable
     AuditLog --> Result
     JsonLines *-- BufferedWriter
+    ProcessService --> Pending
+    ProcessService --> Event
+    ProcessService --> Supplier
+    Pending --> Event
+    Result --> Event
+    ProcessEngine --> Event
+    ProcessEngine --> LookupFunction
+    Conditions --> LookupFunction
+    LookupFunction --> Instance
+    Event --> DomainObject
 
 

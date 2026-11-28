@@ -31,6 +31,8 @@ classDiagram
         -String id
         -String classId
         -Map~String,Object~ values
+        -Map~String,List~ links
+        +linked(String name) List~String~
     }
     class Role {
         <<record>>
@@ -75,6 +77,8 @@ classDiagram
         -Object value
         -String aggregate
         -String classId
+        -String process
+        -String field
     }
     class Transition {
         <<record>>
@@ -82,12 +86,21 @@ classDiagram
         -String action
         -String to
         -List~List~ condition
+        -String onEvent
+        -String source
+        -List~Emission~ emit
+    }
+    class Emission {
+        <<record>>
+        -String event
+        -String to
     }
     class Instance {
         <<record>>
         -String object
         -String template
         -String state
+        -String lastAction
     }
     Configuration --> ObjectClass
     Configuration --> DomainObject
@@ -114,3 +127,5 @@ classDiagram
     Instance --> DomainObject
     Instance --> Template
     Instance --> State
+    Transition --> Emission
+    Instance --> Action

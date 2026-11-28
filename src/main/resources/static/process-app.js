@@ -67,6 +67,12 @@ function describePredicate(predicate) {
         return `Объект относится к классу «${title}»`;
     }
 
+    if (predicate.process) {
+        const scope = predicate.aggregate === 'all' ? 'У всех' : 'Хотя бы у одного';
+        const field = predicate.field === 'state' ? 'состояние' : 'последнее действие';
+        return `${scope} по связи «${predicate.process}» ${field} ${predicate.operator} ${predicate.value}`;
+    }
+
     const path = predicate.parameter.split('.');
     const parameter = classParameters(selectedObject()?.class).get(path[0]);
     let title = parameter?.title || path[0];
@@ -129,7 +135,7 @@ function renderTransitions(template, state) {
         const heading = document.createElement('strong');
         const condition = document.createElement('p');
         card.className = 'transition-item';
-        heading.textContent = `${actionTitle(transition.action)} → ${stateTitle(transition.to)}`;
+        heading.textContent = `${transition.on_event ? 'Событие ' + transition.on_event : actionTitle(transition.action)} → ${stateTitle(transition.to)}`;
         condition.textContent = describeCondition(transition.condition);
         card.append(heading, condition);
         return card;

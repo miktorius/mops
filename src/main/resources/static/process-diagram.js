@@ -204,18 +204,19 @@ export function renderProcess(container, template, currentState, lastCommand, la
     svg.append(definitions);
 
     for (const transition of template.transitions || []) {
+        const trigger = transition.on_event ? 'Событие ' + transition.on_event : labels.action(transition.action);
         const geometry = edgeGeometry(transition, layout);
         if (!geometry) continue;
         const isLast = lastCommand?.result === 'accepted'
             && lastCommand.state_before === transition.from
             && lastCommand.state_after === transition.to
-            && lastCommand.command?.action === transition.action;
+            && transition.action && lastCommand.command?.action === transition.action;
         const group = svgElement('g', {class: `edge${isLast ? ' last' : ''}`});
-        group.append(svgElement('title', {}, `${labels.action(transition.action)} → ${labels.state(transition.to)}\n${labels.condition(transition.condition)}`));
+        group.append(svgElement('title', {}, `${trigger} → ${labels.state(transition.to)}\n${labels.condition(transition.condition)}`));
         group.append(svgElement('path', {
             d: geometry.path, class: 'edge-path', 'marker-end': `url(#${isLast ? 'arrow-active' : 'arrow'})`,
         }));
-        const labelLines = wrapTitle(labels.action(transition.action), 18);
+        const labelLines = wrapTitle(trigger, 18);
         const labelWidth = Math.max(...labelLines.map(line => line.length)) * 6 + 18;
         const labelHeight = labelLines.length * 14 + 10;
         group.append(svgElement('rect', {

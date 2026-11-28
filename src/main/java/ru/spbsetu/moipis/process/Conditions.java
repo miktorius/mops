@@ -6,6 +6,8 @@ import ru.spbsetu.moipis.model.Model.Parameter;
 import ru.spbsetu.moipis.model.Model.Predicate;
 import ru.spbsetu.moipis.model.Model.Template;
 
+import ru.spbsetu.moipis.model.Model.Instance;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +45,10 @@ public final class Conditions {
     }
 
     public Expression compile(Template template, List<List<String>> condition) {
+        return compile(template, condition, id -> null);
+    }
+
+    public Expression compile(Template template, List<List<String>> condition, Function<String, Instance> instances) {
         if (condition == null) {
             return object -> true;
         }
@@ -52,7 +58,7 @@ public final class Conditions {
         for (List<String> group : condition) {
             List<Expression> terms = new ArrayList<>();
             for (String term : group) {
-                terms.add(compileTerm(term, predicates));
+                terms.add(compileTerm(term, predicates, instances));
             }
             groups.add(object -> terms.stream().allMatch(term -> term.evaluate(object)));
         }
@@ -62,6 +68,14 @@ public final class Conditions {
     public void validate(Predicate predicate) {
         if (predicate.aggregate() != null && !aggregates.containsKey(predicate.aggregate())) {
             throw new IllegalArgumentException("Unsupported aggregate: " + predicate.aggregate());
+        }
+        if (predicate.process() != null) {
+            if (predicate.aggregate() == null || !("state".equals(predicate.field()) || "last_action".equals(predicate.field()))
+                    || !("=".equals(predicate.operator()) || "!=".equals(predicate.operator()))
+                    || !(predicate.value() instanceof String) || predicate.parameter() != null || predicate.classId() != null) {
+                throw new IllegalArgumentException("Invalid process predicate: " + predicate.id());
+            }
+            return;
         }
         if (predicate.classId() != null) {
             return;
@@ -79,7 +93,7 @@ public final class Conditions {
         }
     }
 
-    private Expression compileTerm(String term, Map<String, Predicate> predicates) {
+    private Expression compileTerm(String term, Map<String, Predicate> predicates, Function<String, Instance> instances) {
         boolean negated = term.startsWith(NEGATION_PREFIX);
         String predicateId = negated ? term.substring(NEGATION_PREFIX.length()).trim() : term;
         Predicate predicate = predicates.get(predicateId);
@@ -88,7 +102,17 @@ public final class Conditions {
         }
         validate(predicate);
 
-        Expression expression = object -> evaluatePredicate(predicate, object);
+        Expression expression = predicate.process() == null
+                ? object -> evaluatePredicate(predicate, object)
+                : object -> {
+                    List<Boolean> results = object.linked(predicate.process()).stream().map(id -> {
+                        Instance instance = instances.apply(id);
+                        if (instance == null) return false;
+                        String value = predicate.field().equals("state") ? instance.state() : instance.lastAction();
+                        return value != null && compare(value, predicate.operator(), predicate.value());
+                    }).toList();
+                    return !results.isEmpty() && aggregates.get(predicate.aggregate()).apply(results);
+                };
         return negated ? object -> !expression.evaluate(object) : expression;
     }
 

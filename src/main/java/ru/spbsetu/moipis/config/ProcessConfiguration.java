@@ -34,7 +34,7 @@ public class ProcessConfiguration {
     }
 
     @Bean
-    Catalog catalog(@Value("${mops.model:classpath:process-model.yaml}") Resource source) throws IOException {
+    Catalog catalog(@Value("${mops.model:classpath:order-review.yaml}") Resource source) throws IOException {
         String yaml = source.getContentAsString(StandardCharsets.UTF_8);
         return new Catalog(read(yaml));
     }
