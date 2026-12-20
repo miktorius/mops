@@ -1,0 +1,160 @@
+# Synthetic fixtures for the 3.1.2 -> 3.2 core extensions. Not a domain design:
+# no name in this file may appear in the execution code.
+classes:
+  - id: holder
+    parameters:
+      - {id: name, type: string}
+      # A writable technical measurement with a tolerance range.
+      - {id: level, type: decimal, min: 0, max: 10, writable: true}
+      - {id: label, type: string}
+      # Strict composition: a member belongs to exactly one holder, and `reverse`
+      # generates the back relation so the member can address its holder.
+      - {id: parts, type: part, quantity_min: 1, quantity_max: 2, unique: true, reverse: holder}
+  - id: special_holder
+    parent: holder
+    parameters:
+      - {id: level, type: decimal, min: 0, max: 3, writable: true}
+  - id: part
+    parameters:
+      - {id: size, type: decimal, min: 1, max: 4, writable: true}
+objects:
+  - id: h1
+    class: holder
+    values: {name: first, level: 5, parts: [p1]}
+  - id: h2
+    class: special_holder
+    values: {name: second, level: 2, parts: [p2]}
+  - id: h3
+    class: special_holder
+    values: {name: third, level: 5, parts: [p3]}
+  - id: p1
+    class: part
+    values: {size: 2}
+  - id: p2
+    class: part
+    values: {size: 3.5}
+  - id: p3
+    class: part
+    values: {size: 2}
+roles:
+  - {id: writer}
+  - {id: inspector}
+  - {id: calibrator}
+users:
+  - {id: author, roles: [writer]}
+  - {id: checker, roles: [inspector]}
+  - {id: tuner, roles: [calibrator]}
+processes:
+  # The template lives on the base class and is inherited by both subclasses.
+  - process: holder_flow
+    class: holder
+    inherit: true
+    create_roles: [writer]
+    update_roles: [calibrator]
+    actions:
+      - {id: send}
+      - {id: submit}
+      - {id: tune}
+      - {id: finish}
+      - {id: approve}
+      - {id: reopen}
+      - {id: fail_node}
+    predicates:
+      - {id: level_valid, parameter: level, operator: in_range}
+      - {id: parts_complete, parameter: parts, operator: in_range}
+      - {id: parts_ready, process: parts, field: state, operator: '=', value: ready, aggregate: all}
+      - {id: parts_tuned, process: parts, field: last_action, operator: '=', value: tune, aggregate: all}
+      - {id: parts_checked, process: parts, field: last_action, operator: '=', value: check, aggregate: all}
+    states:
+      - {id: draft, initial: true, roles: [writer]}
+      - {id: working, roles: [writer, calibrator]}
+      - {id: review, roles: [inspector]}
+    transitions:
+      - from: draft
+        action: send
+        to: working
+        emit: [{event: start_work, to: parts}]
+      - from: draft
+        action: submit
+        to: review
+        roles: [inspector]
+        condition: [[level_valid]]
+      - from: working
+        action: tune
+        to: working
+        roles: [calibrator]
+      - from: working
+        on_event: node_fault
+        sources: [parts]
+        to: working
+      - from: working
+        action: finish
+        to: review
+        roles: [writer]
+      - from: review
+        action: approve
+        to: draft
+        roles: [inspector]
+        condition: [[level_valid, parts_complete, parts_ready, parts_tuned]]
+      - from: review
+        action: approve
+        to: draft
+        roles: [inspector]
+        condition: [[level_valid, parts_complete, parts_ready, parts_checked]]
+      - from: review
+        action: reopen
+        to: working
+        roles: [inspector]
+        emit: [{event: restart_work, to: parts}]
+      - from: review
+        action: fail_node
+        to: working
+        roles: [inspector]
+  - process: part_flow
+    class: part
+    create_roles: [calibrator]
+    update_roles: [calibrator]
+    actions:
+      - {id: fail}
+      - {id: tune}
+      - {id: check}
+      - {id: take}
+    predicates:
+      - {id: size_valid, parameter: size, operator: in_range}
+    states:
+      - {id: ready, initial: true, roles: [calibrator]}
+      - {id: broken, roles: [calibrator]}
+      - {id: busy, roles: [calibrator]}
+    transitions:
+      - from: ready
+        action: fail
+        to: broken
+        emit: [{event: node_fault, to: holder}]
+      - from: ready
+        on_event: start_work
+        sources: [holder]
+        to: busy
+      - from: ready
+        on_event: restart_work
+        sources: [holder]
+        to: busy
+      - from: broken
+        action: take
+        to: busy
+      - from: busy
+        action: fail
+        to: broken
+        emit: [{event: node_fault, to: holder}]
+      # An owner may ask a broken member for a repeat check: the delivery is accepted and the
+      # member stays broken until it is repaired, so diagnostics never fail on a faulty node.
+      - from: broken
+        on_event: restart_work
+        sources: [holder]
+        to: broken
+      - from: busy
+        action: tune
+        to: ready
+        condition: [[size_valid]]
+      - from: busy
+        action: check
+        to: ready

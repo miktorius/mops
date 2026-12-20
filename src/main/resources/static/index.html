@@ -47,10 +47,24 @@
         <div id="result" class="result" role="status" aria-live="polite">Запустите процесс над выбранным объектом.</div>
     </section>
 
+    <section class="journal-card" aria-label="Журнальные метаданные команды">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Графы журнала</p>
+                <h2>Метаданные команды</h2>
+            </div>
+            <button id="metadata-add" class="secondary" type="button">Добавить графу</button>
+        </div>
+        <p class="muted">Дата, вид ТО, расходники, замечания и решение о допуске не хранятся
+            в объекте: они уходят в лог вместе с командой и попадают в JSONL-запись.</p>
+        <div id="metadata" class="metadata"></div>
+    </section>
+
     <div class="details-grid">
         <section>
             <p class="eyebrow">Выбранный объект</p>
             <h2 id="object-title">Параметры</h2>
+            <p id="values-hint" class="muted"></p>
             <dl id="object-values" class="parameters"></dl>
         </section>
         <section>

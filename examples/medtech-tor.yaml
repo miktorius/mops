@@ -1,0 +1,358 @@
+# Задание 3-2, вариант 1: журнал ТО медицинских изделий (ГОСТ Р 58451-2019, приложение Б).
+# Обоснование модели и сверка пяти строк: docs/variant-medtech-tor.md.
+#
+# Начальные значения замеров повторяют первое появление изделия в журнале:
+#   ИВЛ-4012 → 4,2 %; ИВЛ-4087 → 5,1 %; ИВЛ-5108 → 8,5 %; ДК-11 1,2 %; ДК-18 6,4 % (дефект);
+#   ДК-25 1,8 %; БП-04 92 %; БП-08 89 %; БП-19 58 % (дефект).
+classes:
+  - id: ventilator
+    title: Аппарат ИВЛ
+    parameters:
+      # Паспортная схема: общие реквизиты, которые в бланке идут в шапке и разделе 1.
+      - {id: title, title: Наименование МИ, type: string, default: Аппарат ИВЛ}
+      - {id: model, title: Модель (марка) МИ, type: string}
+      - {id: manufacturer, title: Наименование изготовителя, type: string}
+      - {id: year, title: Год выпуска, type: integer, min: 1990, max: 2100}
+      - {id: serial, title: Заводской (инвентарный) №, type: string}
+      - {id: location, title: Место размещения, type: string, default: Отделение реанимации}
+      # Технический замер: отклонение подачи дыхательного объёма в процентах.
+      # Границы здесь — верхняя граница допуска подкласса; отбраковочный допуск тоже
+      # задаётся здесь, а проверяется предикатом in_range. Запись значения вне допуска
+      # разрешена: так в журнал попадает «выявлено 12,4 %», а отказ возникает на приёмке.
+      - {id: volume_deviation, title: Отклонение подачи объёма %, type: decimal, min: 0, max: 10, writable: true}
+      # Строгая композиция: у аппарата ровно один датчик и один блок питания,
+      # каждый узел принадлежит только одному аппарату (unique + reverse).
+      - {id: sensors, title: Датчик кислорода, type: oxygen_sensor, quantity_min: 1, quantity_max: 1, unique: true, reverse: owner}
+      - {id: batteries, title: Блок резервного питания, type: battery, quantity_min: 1, quantity_max: 1, unique: true, reverse: owner}
+
+  # Стационарный реанимационный ИВЛ: допуск отклонения объёма <= 10 %.
+  - id: stationary_ventilator
+    title: Аппарат ИВЛ стационарный реанимационный
+    parent: ventilator
+    parameters:
+      - {id: volume_deviation, title: Отклонение подачи объёма %, type: decimal, min: 0, max: 10, writable: true}
+
+  # Портативный (транспортный) ИВЛ: тот же замер, допуск <= 15 %.
+  - id: portable_ventilator
+    title: Аппарат ИВЛ портативный (транспортный)
+    parent: ventilator
+    parameters:
+      - {id: volume_deviation, title: Отклонение подачи объёма %, type: decimal, min: 0, max: 15, writable: true}
+
+  - id: oxygen_sensor
+    title: Датчик кислорода
+    parameters:
+      - {id: serial, title: Заводской № датчика, type: string}
+      - {id: accuracy, title: Погрешность измерения %, type: decimal, min: 0, max: 3.0, writable: true}
+
+  - id: battery
+    title: Блок резервного питания (АКБ)
+    parameters:
+      - {id: serial, title: Заводской № блока, type: string}
+      - {id: capacity, title: Остаточная ёмкость %, type: decimal, min: 80, max: 100, writable: true}
+
+objects:
+  # Раздел 1 журнала: три изделия. Замеры соответствуют первому появлению в разделе 2.
+  - id: vent-4012
+    class: stationary_ventilator
+    values:
+      title: Аппарат ИВЛ стационарный реанимационный
+      model: Авента-М
+      manufacturer: АО «УПЗ»
+      year: 2022
+      serial: Зав. № ИВЛ-4012
+      location: ОРИТ № 1, палата 3
+      volume_deviation: 4.2
+      sensors: [sensor-dk11]
+      batteries: [battery-bp04]
+  - id: vent-4087
+    class: stationary_ventilator
+    values:
+      title: Аппарат ИВЛ стационарный реанимационный
+      model: Авента-М
+      manufacturer: АО «УПЗ»
+      year: 2023
+      serial: Зав. № ИВЛ-4087
+      location: ОРИТ № 2, палата 1
+      volume_deviation: 5.1
+      sensors: [sensor-dk18]
+      batteries: [battery-bp08]
+  - id: vent-5108
+    class: portable_ventilator
+    values:
+      title: Аппарат ИВЛ портативный (транспортный)
+      model: АИВЛ-Д
+      manufacturer: АО «ПО „УОМЗ“»
+      year: 2023
+      serial: Зав. № ИВЛ-5108
+      location: Бригада скорой помощи № 4
+      volume_deviation: 8.5
+      sensors: [sensor-dk25]
+      batteries: [battery-bp19]
+
+  # Датчики кислорода: у ДК-18 погрешность 6,4 % выше нормы 3,0 % — дефект строки 19.07.
+  - {id: sensor-dk11, class: oxygen_sensor, values: {serial: ДК-11, accuracy: 1.2}}
+  - {id: sensor-dk18, class: oxygen_sensor, values: {serial: ДК-18, accuracy: 6.4}}
+  - {id: sensor-dk25, class: oxygen_sensor, values: {serial: ДК-25, accuracy: 1.8}}
+
+  # Блоки питания: у БП-19 остаточная ёмкость 58 % ниже нормы 80 % — дефект строки 04.05.
+  - {id: battery-bp04, class: battery, values: {serial: БП-04, capacity: 92}}
+  - {id: battery-bp08, class: battery, values: {serial: БП-08, capacity: 89}}
+  - {id: battery-bp19, class: battery, values: {serial: БП-19, capacity: 58}}
+
+roles:
+  - {id: engineer, title: Инженер по медтехнике}
+  - {id: metrologist, title: Специалист по калибровке (метролог)}
+  - {id: inspector, title: Принимающий работы (представитель медорганизации)}
+
+# Титов в бланке — «сервисный инженер», поэтому у него обе роли: он и подписывает работы
+# как исполнитель (июль, ноябрь), и выполняет калибровку узлов. Громов — только инженер
+# по медтехнике (февраль, май, сентябрь), приёмку делают заведующие отделениями.
+users:
+  - {id: demo, name: Демонстратор — все роли, roles: [engineer, metrologist, inspector]}
+  - {id: gromov, name: Громов Д. А. · инженер по медтехнике, roles: [engineer]}
+  - {id: titov, name: Титов Р. О. · сервисный инженер, roles: [engineer, metrologist]}
+  - {id: lebedeva, name: Лебедева М. С. · зав. ОРИТ № 1, roles: [inspector]}
+  - {id: sokolova, name: Соколова Н. П. · зав. ОРИТ № 2, roles: [inspector]}
+  - {id: karpov, name: Карпов В. Н. · ст. фельдшер СМП, roles: [inspector]}
+
+processes:
+  # Один общий шаблон на базовом классе: подклассы наследуют его (inherit),
+  # а предикат in_range берёт допуск из фактического класса изделия.
+  - process: ventilator_service
+    title: Эксплуатация и ТОиР аппарата ИВЛ
+    class: ventilator
+    inherit: true
+    create_roles: [engineer, metrologist]
+    update_roles: [engineer, metrologist]
+    actions:
+      - {id: begin_maintenance, title: Начать плановое ТО}
+      - {id: request_repair, title: Принять заявку отделения на ремонт}
+      - {id: adjust_device, title: Устранить дефект и записать замер}
+      - {id: works_completed, title: Работы выполнены (подпись исполнителя)}
+      - {id: return_for_rework, title: Вернуть на доработку с замечаниями}
+      - {id: accept, title: 'Работы приняты, допуск к эксплуатации'}
+    predicates:
+      - {id: model_filled, parameter: model, operator: filled}
+      - {id: serial_filled, parameter: serial, operator: filled}
+      - {id: location_filled, parameter: location, operator: filled}
+      - {id: volume_in_tolerance, parameter: volume_deviation, operator: in_range}
+      - {id: sensors_complete, parameter: sensors, operator: in_range}
+      - {id: batteries_complete, parameter: batteries, operator: in_range}
+      - {id: sensors_serviceable, process: sensors, field: state, operator: '=', value: serviceable, aggregate: all}
+      - {id: sensors_calibrated, process: sensors, field: last_action, operator: '=', value: calibrate, aggregate: all}
+      - {id: sensors_accuracy, parameter: sensors.accuracy, operator: in_range, aggregate: all}
+      - {id: batteries_serviceable, process: batteries, field: state, operator: '=', value: serviceable, aggregate: all}
+      - {id: batteries_replaced, process: batteries, field: last_action, operator: '=', value: replace_module, aggregate: all}
+      - {id: batteries_charged, process: batteries, field: last_action, operator: '=', value: confirm_charge, aggregate: all}
+      - {id: batteries_capacity, parameter: batteries.capacity, operator: in_range, aggregate: all}
+    states:
+      - {id: operating, title: В эксплуатации, initial: true, roles: [engineer, metrologist, inspector]}
+      - {id: maintenance, title: Проведение ТО и устранение дефектов, roles: [engineer, metrologist]}
+      - {id: inspection, title: Проверка и приёмка работ, roles: [inspector]}
+    transitions:
+      # Плановое ТО начинает исполнитель, внеплановый ремонт — по заявке принимающего:
+      # разные роли в одном состоянии, различаются переходы.
+      - from: operating
+        action: begin_maintenance
+        to: maintenance
+        roles: [engineer, metrologist]
+        emit:
+          - {event: maintenance_started, to: sensors}
+          - {event: maintenance_started, to: batteries}
+      - from: operating
+        action: request_repair
+        to: maintenance
+        roles: [inspector]
+        emit:
+          - {event: maintenance_started, to: sensors}
+          - {event: maintenance_started, to: batteries}
+      # Сбой узла выводит изделие из эксплуатации без отдельной команды.
+      - from: operating
+        on_event: node_fault
+        sources: [sensors, batteries]
+        to: maintenance
+        emit:
+          - {event: maintenance_started, to: sensors}
+          - {event: maintenance_started, to: batteries}
+      # Сам замер исправляется командой: значение приходит в values и попадает в лог как было -> стало.
+      - from: maintenance
+        action: adjust_device
+        to: maintenance
+        roles: [engineer, metrologist]
+      # После замечаний принимающего замер тоже можно исправить, оставаясь на приёмке.
+      - from: inspection
+        action: adjust_device
+        to: inspection
+        roles: [engineer, metrologist]
+      # Сбой узла, обнаруженный во время работ, оставляет изделие на том же этапе ТОиР.
+      - from: maintenance
+        on_event: node_fault
+        sources: [sensors, batteries]
+        to: maintenance
+      - from: maintenance
+        action: works_completed
+        to: inspection
+        roles: [engineer, metrologist]
+      # Замечания принимающего возвращают изделие в ТОиР и узлы — на повторную ревизию.
+      - from: inspection
+        action: return_for_rework
+        to: maintenance
+        roles: [inspector]
+        emit:
+          - {event: return_for_recheck, to: sensors}
+          - {event: return_for_recheck, to: batteries}
+      - from: inspection
+        on_event: node_fault
+        sources: [sensors, batteries]
+        to: maintenance
+      # Условие приёмки: паспорт и замеры изделия в допуске, состав полон,
+      # каждый узел исправен, прошёл стендовую проверку и его замер в норме.
+      - from: inspection
+        action: accept
+        to: operating
+        roles: [inspector]
+        condition:
+          - [model_filled, serial_filled, location_filled, volume_in_tolerance,
+             sensors_complete, batteries_complete,
+             sensors_serviceable, sensors_calibrated, sensors_accuracy,
+             batteries_serviceable, batteries_replaced, batteries_capacity]
+          - [model_filled, serial_filled, location_filled, volume_in_tolerance,
+             sensors_complete, batteries_complete,
+             sensors_serviceable, sensors_calibrated, sensors_accuracy,
+             batteries_serviceable, batteries_charged, batteries_capacity]
+
+  - process: oxygen_sensor_service
+    title: Эксплуатация и калибровка датчика кислорода
+    class: oxygen_sensor
+    # Поставить узел на обслуживание может только метролог; дальше работы ведут
+    # инженер и метролог (справка ГОСТ: калибровку выполняет инженер или метролог).
+    create_roles: [metrologist]
+    update_roles: [engineer, metrologist]
+    actions:
+      - {id: report_fault, title: Зафиксировать сбой датчика}
+      - {id: take_for_calibration, title: Взять на калибровку}
+      - {id: record_measurement, title: Записать результат измерения}
+      - {id: replace_cell, title: Заменить ячейку и записать погрешность}
+      - {id: calibrate, title: Стендовая калибровка}
+      - {id: visual_check, title: Внешний осмотр}
+    predicates:
+      - {id: accuracy_in_tolerance, parameter: accuracy, operator: in_range}
+    states:
+      - {id: serviceable, title: Датчик исправен, initial: true, roles: [engineer, metrologist]}
+      - {id: fault, title: Неисправен (сбой), roles: [engineer, metrologist]}
+      - {id: calibration, title: Калибровка, roles: [engineer, metrologist]}
+    transitions:
+      # Сбой можно зафиксировать и на обслуживании: событие всё равно дойдёт до владельца.
+      - from: serviceable
+        action: report_fault
+        to: fault
+        emit: [{event: node_fault, to: owner}]
+      - from: calibration
+        action: report_fault
+        to: fault
+        emit: [{event: node_fault, to: owner}]
+      # Владелец начал ТОиР: исправный узел уходит на проверку, а узел, который уже
+      # неисправен или проверяется, остаётся в своём состоянии. Событие принимается
+      # во всех случаях, поэтому диагностика дефекта не порождает отказов доставки.
+      - from: serviceable
+        on_event: maintenance_started
+        sources: [owner]
+        to: calibration
+      - from: fault
+        on_event: maintenance_started
+        sources: [owner]
+        to: fault
+      - from: calibration
+        on_event: maintenance_started
+        sources: [owner]
+        to: calibration
+      - from: serviceable
+        on_event: return_for_recheck
+        sources: [owner]
+        to: calibration
+      - from: fault
+        on_event: return_for_recheck
+        sources: [owner]
+        to: fault
+      - from: calibration
+        on_event: return_for_recheck
+        sources: [owner]
+        to: calibration
+      - {from: fault, action: take_for_calibration, to: calibration}
+      # Записать замер, не меняя узел: так в журнал попадает выявленная погрешность 4,8 %.
+      - {from: calibration, action: record_measurement, to: calibration}
+      - {from: serviceable, action: record_measurement, to: serviceable}
+      # Ячейка заменена, новый замер записан командой: 6,4 % -> 1,1 % в логе.
+      # Датчик остаётся на калибровке: сама калибровка — отдельный шаг с контролем допуска.
+      - {from: calibration, action: replace_cell, to: calibration}
+      # Калибровка проверяет замер, который записывает эта же команда (values), а не старый.
+      - from: calibration
+        action: calibrate
+        to: serviceable
+        condition: [[accuracy_in_tolerance]]
+      - {from: calibration, action: visual_check, to: serviceable}
+
+  - process: battery_service
+    title: Эксплуатация и проверка блока резервного питания
+    class: battery
+    create_roles: [metrologist]
+    update_roles: [engineer, metrologist]
+    actions:
+      - {id: report_fault, title: Зафиксировать сбой АКБ}
+      - {id: take_for_charge, title: Взять на зарядку}
+      - {id: record_measurement, title: Записать результат измерения}
+      - {id: confirm_charge, title: Подтвердить ёмкость после заряда}
+      - {id: replace_module, title: Заменить аккумуляторный модуль}
+    predicates:
+      - {id: capacity_in_tolerance, parameter: capacity, operator: in_range}
+    states:
+      - {id: serviceable, title: Блок исправен, initial: true, roles: [engineer, metrologist]}
+      - {id: fault, title: Неисправен (сбой), roles: [engineer, metrologist]}
+      - {id: charging, title: Зарядка и контроль ёмкости, roles: [engineer, metrologist]}
+    transitions:
+      - from: serviceable
+        action: report_fault
+        to: fault
+        emit: [{event: node_fault, to: owner}]
+      # Дефект обнаружен уже на контроле заряда: команда и событие владельцу остаются допустимыми.
+      - from: charging
+        action: report_fault
+        to: fault
+        emit: [{event: node_fault, to: owner}]
+      - from: serviceable
+        on_event: maintenance_started
+        sources: [owner]
+        to: charging
+      - from: fault
+        on_event: maintenance_started
+        sources: [owner]
+        to: fault
+      - from: charging
+        on_event: maintenance_started
+        sources: [owner]
+        to: charging
+      - from: serviceable
+        on_event: return_for_recheck
+        sources: [owner]
+        to: charging
+      - from: fault
+        on_event: return_for_recheck
+        sources: [owner]
+        to: fault
+      - from: charging
+        on_event: return_for_recheck
+        sources: [owner]
+        to: charging
+      - {from: fault, action: take_for_charge, to: charging}
+      - {from: charging, action: record_measurement, to: charging}
+      - from: charging
+        action: confirm_charge
+        to: serviceable
+        condition: [[capacity_in_tolerance]]
+      # Учебное допущение: новый модуль БП-19 даёт 96 % ёмкости,
+      # поэтому замер нормализуется самим переходом (блок set), а не командой.
+      - from: charging
+        action: replace_module
+        to: serviceable
+        set: {capacity: 96}
