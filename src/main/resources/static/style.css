@@ -357,6 +357,17 @@ summary:focus-visible {
     width: 280px;
 }
 
+#measurement[hidden] {
+    display: none;
+}
+
+#value {
+    padding: 10px 12px;
+    border: 1px solid #aab9cf;
+    border-radius: 9px;
+    font: inherit;
+}
+
 .action-bar .muted {
     align-self: center;
     margin: 24px 0 0 6px;

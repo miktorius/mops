@@ -7,6 +7,7 @@ import ru.spbsetu.moipis.model.Model.Template;
 import ru.spbsetu.moipis.model.Model.Transition;
 import ru.spbsetu.moipis.model.Model.User;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -46,22 +47,24 @@ public final class ProcessEngine {
     }
 
     public record Event(String event, String source, String recipient) {}
+    public record Change(String parameter, Object before, BigDecimal after) {}
+    public record Execution(List<Event> events, Change change) {}
 
-    public List<Event> execute(String type, String userId, String objectId, String action) {
+    public Execution execute(String type, String userId, String objectId, String action, BigDecimal value) {
         User user = catalog.user(userId);
         var object = catalog.object(objectId);
         require(user != null, "Unknown user: " + userId);
         require(object != null, "Unknown object: " + objectId);
 
         Template template = catalog.template(object.classId());
-        require(template != null, "No template for exact class: " + object.classId());
+        require(template != null, "No template for class: " + object.classId());
 
         if (type.equals("start")) {
             start(user, objectId, template);
-            return List.of();
+            return new Execution(List.of(), null);
         }
         require("action".equals(type) && action != null, "Invalid action command");
-        return act(user, objectId, action, template);
+        return act(user, objectId, action, template, value);
     }
 
     public Instance instance(String objectId) {
@@ -84,7 +87,7 @@ public final class ProcessEngine {
         instances.put(objectId, instance);
     }
 
-    private List<Event> act(User user, String objectId, String action, Template template) {
+    private Execution act(User user, String objectId, String action, Template template, BigDecimal value) {
         Instance current = instances.get(objectId);
         require(current != null, "Process not started");
 
@@ -95,22 +98,30 @@ public final class ProcessEngine {
         require(!currentState.terminal(), "Process is completed");
         authorize(user, currentState.roles());
 
-        return transition(template, current, action, action,
+        String parameter = list(template.actions()).stream()
+                .filter(item -> action.equals(item.id()) && item.write() != null)
+                .map(item -> item.write()).findFirst().orElse(null);
+        if ((parameter == null) != (value == null)) {
+            throw new IllegalArgumentException(parameter == null ? "Unexpected value" : "Missing value: " + parameter);
+        }
+        Change change = parameter == null ? null
+                : new Change(parameter, catalog.object(objectId).values().get(parameter), value);
+        return transition(template, current, action, action, change,
                 candidate -> action.equals(candidate.action()));
     }
 
-    public List<Event> deliver(Event event) {
+    public Execution deliver(Event event) {
         Instance current = instance(event.recipient());
         require(current != null, "Process not started");
         var recipient = catalog.object(event.recipient());
         Template template = catalog.template(recipient.classId());
         require(template.states().stream().noneMatch(state -> state.terminal() && state.id().equals(current.state())),
                 "Process is completed");
-        return transition(template, current, event.event(), current.lastAction(),
+        return transition(template, current, event.event(), current.lastAction(), null,
                 candidate -> event.event().equals(candidate.onEvent()) && recipient.linked(candidate.source()).contains(event.source()));
     }
 
-    private List<Event> transition(Template template, Instance current, String trigger, String lastAction,
+    private Execution transition(Template template, Instance current, String trigger, String lastAction, Change change,
                                    java.util.function.Predicate<Transition> accepts) {
         List<Transition> candidates = list(template.transitions()).stream()
                 .filter(candidate -> candidate.from().equals(current.state()))
@@ -134,8 +145,10 @@ public final class ProcessEngine {
                 events.add(new Event(emission.event(), object.id(), recipient));
             }
         }
+        // Check the previous state and all event targets before committing either change.
+        if (change != null) catalog.updateNumber(object.id(), change.parameter(), change.after());
         instances.put(object.id(), new Instance(object.id(), template.process(), selected.to(), lastAction));
-        return events;
+        return new Execution(events, change);
     }
 
     private static void authorize(User user, List<String> allowedRoles) {

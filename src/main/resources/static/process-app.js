@@ -4,7 +4,7 @@ const element = id => document.getElementById(id);
 const elements = Object.fromEntries([
     'user', 'object', 'action', 'start', 'execute', 'refresh', 'notice', 'roles',
     'process-title', 'current-state', 'diagram', 'action-hint', 'result',
-    'object-title', 'object-values', 'transitions', 'result-json',
+    'object-title', 'object-values', 'transitions', 'result-json', 'measurement', 'parameter', 'value',
 ].map(id => [id, element(id)]));
 
 let model;
@@ -26,8 +26,18 @@ function selectedObject() {
     return objects.find(object => object.id === elements.object.value);
 }
 
-function selectedTemplate() {
-    return (model.processes || []).find(template => template.class === selectedObject()?.class);
+function selectedTemplate(object = selectedObject()) {
+    for (let id = object?.class; id; id = model.classes.find(item => item.id === id)?.parent) {
+        const template = model.processes?.find(item => item.class === id);
+        if (template && (id === object.class || template.include_subclasses)) return template;
+    }
+}
+
+function renderMeasurement() {
+    const write = selectedTemplate()?.actions?.find(item => item.id === elements.action.value)?.write;
+    elements.measurement.hidden = !write;
+    elements.value.disabled = busy || !write;
+    if (write) elements.parameter.textContent = classParameters(selectedObject().class).get(write)?.title || write;
 }
 
 function roleNames(roles = []) {
@@ -175,6 +185,7 @@ function render() {
     const actionIds = (template?.actions || []).filter(action => availableActions.has(action.id)).map(action => action.id);
     fillOptions(elements.action, actionIds, id => id, actionTitle);
     if (actionIds.includes(previousAction)) elements.action.value = previousAction;
+    renderMeasurement();
     elements.start.disabled = busy || !template || !user || !!instance;
     elements.execute.disabled = busy || !user || !actionIds.length;
     elements.refresh.disabled = busy;
@@ -211,16 +222,25 @@ function friendlyReason(reason) {
     }[reason] || reason;
 }
 
-async function refreshInstances() {
-    const response = await fetch('/api/processes');
-    if (!response.ok) throw new Error('Не удалось получить состояния процессов.');
+async function loadCurrentData() {
+    const [response, data] = await Promise.all([fetch('/api/processes'), fetch('/api/processes/objects')]);
+    if (!response.ok || !data.ok) throw new Error('Не удалось получить состояния процессов.');
     instances = await response.json();
+    objects = await data.json();
+}
+
+async function refreshInstances() {
+    await loadCurrentData();
     render();
 }
 
 async function sendCommand(type) {
     const command = {type, user: elements.user.value, object: elements.object.value};
     if (type === 'action') command.action = elements.action.value;
+    if (type === 'action' && !elements.measurement.hidden) {
+        if (!elements.value.reportValidity()) return;
+        command.value = elements.value.valueAsNumber;
+    }
     busy = true;
     render();
     try {
@@ -229,6 +249,7 @@ async function sendCommand(type) {
         });
         if (!response.ok) throw new Error(`Ошибка отправки команды: ${response.status}`);
         lastResult = await response.json();
+        if (lastResult.result === 'accepted') elements.value.value = '';
         elements['result-json'].textContent = JSON.stringify(lastResult, null, 2);
         elements.result.className = `result ${lastResult.result}`;
         elements.result.textContent = lastResult.result === 'accepted'
@@ -246,19 +267,17 @@ async function sendCommand(type) {
 
 async function loadModel() {
     try {
-        const [modelResponse, objectsResponse] = await Promise.all([
-            fetch('/api/processes/model'), fetch('/api/processes/objects'),
-        ]);
-        if (!modelResponse.ok || !objectsResponse.ok) throw new Error('Не удалось загрузить модель процессов.');
+        const modelResponse = await fetch('/api/processes/model');
+        if (!modelResponse.ok) throw new Error('Не удалось загрузить модель процессов.');
         model = await modelResponse.json();
-        objects = await objectsResponse.json();
-        const processObjects = objects.filter(object => (model.processes || []).some(template => template.class === object.class));
+        await loadCurrentData();
+        const processObjects = objects.filter(object => selectedTemplate(object));
         fillOptions(elements.user, model.users || [], user => user.id, user => user.name || user.id);
         fillOptions(elements.object, processObjects, object => object.id, object => object.values.title || object.id);
         elements.notice.textContent = processObjects.length
             ? 'Выберите объект, запустите процесс и наблюдайте за переходами на диаграмме.'
             : 'В модели нет объектов с шаблоном процесса.';
-        await refreshInstances();
+        render();
         showCurrentStatus();
     } catch (error) {
         elements.notice.textContent = error.message;
@@ -266,9 +285,14 @@ async function loadModel() {
 }
 
 elements.object.addEventListener('change', () => {
+    elements.value.value = '';
     lastResult = null;
     render();
     showCurrentStatus();
+});
+elements.action.addEventListener('change', () => {
+    elements.value.value = '';
+    renderMeasurement();
 });
 elements.user.addEventListener('change', render);
 elements.start.addEventListener('click', () => sendCommand('start'));

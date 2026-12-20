@@ -46,6 +46,8 @@ public class ProcessController {
 
     @GetMapping("/objects")
     public Collection<Model.DomainObject> objects() {
-        return catalog.objects();
+        synchronized (service) {
+            return List.copyOf(catalog.objects());
+        }
     }
 }

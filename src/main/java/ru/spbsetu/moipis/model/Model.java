@@ -38,7 +38,8 @@ public final class Model {
             BigDecimal max,
             @JsonProperty("default") Object defaultValue,
             @JsonProperty("quantity_min") Integer quantityMin,
-            @JsonProperty("quantity_max") Integer quantityMax
+            @JsonProperty("quantity_max") Integer quantityMax,
+            boolean owned
     ) {
     }
 
@@ -67,11 +68,17 @@ public final class Model {
             List<Action> actions,
             List<Predicate> predicates,
             List<State> states,
-            List<Transition> transitions
+            List<Transition> transitions,
+            @JsonProperty("include_subclasses") boolean includeSubclasses
     ) {
+        public Template(String process, String title, String classId, List<String> createRoles,
+                        List<Action> actions, List<Predicate> predicates, List<State> states,
+                        List<Transition> transitions) {
+            this(process, title, classId, createRoles, actions, predicates, states, transitions, false);
+        }
     }
 
-    public record Action(String id, String title) {
+    public record Action(String id, String title, String write) {
     }
 
     public record State(

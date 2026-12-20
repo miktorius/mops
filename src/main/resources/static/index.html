@@ -41,6 +41,10 @@
         </div>
         <div class="action-bar">
             <label>Действие <select id="action"></select></label>
+            <label id="measurement" hidden>
+                <span id="parameter"></span>
+                <input id="value" type="number" step="any" required>
+            </label>
             <button id="execute" type="button" disabled>Выполнить</button>
             <span id="action-hint" class="muted"></span>
         </div>

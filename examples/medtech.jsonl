@@ -1,0 +1,54 @@
+{"type":"start","user":"gromov","object":"ИВЛ-4012"}
+{"type":"start","user":"gromov","object":"ДК-11"}
+{"type":"start","user":"gromov","object":"БП-04"}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"begin","value":4.2,"metadata":{"date":"2026-02-12","kind":"Периодическое ТО (ТО-1)"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"measure","value":1.2,"metadata":{"date":"2026-02-12"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"test","metadata":{"date":"2026-02-12"}}
+{"type":"action","user":"gromov","object":"БП-04","action":"measure","value":92,"metadata":{"date":"2026-02-12"}}
+{"type":"action","user":"gromov","object":"БП-04","action":"test","metadata":{"date":"2026-02-12"}}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"sign","metadata":{"date":"2026-02-12","work":"Проверены контур и подача дыхательного объёма, датчик кислорода и АКБ. Дефектов не выявлено","parts":"Фильтр бактериальный — 1 шт."}}
+{"type":"action","user":"lebedeva","object":"ИВЛ-4012","action":"accept","metadata":{"date":"2026-02-12","decision":"Изделие исправно, допущено к эксплуатации"}}
+{"type":"start","user":"gromov","object":"ИВЛ-5108"}
+{"type":"start","user":"gromov","object":"ДК-25"}
+{"type":"start","user":"gromov","object":"БП-19"}
+{"type":"action","user":"gromov","object":"ИВЛ-5108","action":"begin","value":8.5,"metadata":{"date":"2026-05-04","kind":"Контроль технического состояния"}}
+{"type":"action","user":"gromov","object":"ДК-25","action":"measure","value":1.8,"metadata":{"date":"2026-05-04"}}
+{"type":"action","user":"gromov","object":"ДК-25","action":"test","metadata":{"date":"2026-05-04"}}
+{"type":"action","user":"gromov","object":"БП-19","action":"measure","value":58,"metadata":{"date":"2026-05-04"}}
+{"type":"action","user":"gromov","object":"БП-19","action":"report","metadata":{"date":"2026-05-04","defect":"Падение ёмкости АКБ"}}
+{"type":"action","user":"gromov","object":"БП-19","action":"replace","value":96,"metadata":{"date":"2026-05-04","work":"Замена и зарядка АКБ"}}
+{"type":"action","user":"gromov","object":"БП-19","action":"test","metadata":{"date":"2026-05-04"}}
+{"type":"action","user":"gromov","object":"ИВЛ-5108","action":"recheck","metadata":{"date":"2026-05-04"}}
+{"type":"action","user":"gromov","object":"ИВЛ-5108","action":"sign","metadata":{"date":"2026-05-04","work":"Проверены подача объёма и датчик. Выявлено снижение ёмкости АКБ, проведены замена и зарядка","parts":"Аккумуляторный модуль БП-19 — 1 шт."}}
+{"type":"action","user":"karpov","object":"ИВЛ-5108","action":"accept","metadata":{"date":"2026-05-04","decision":"Дефект АКБ устранён, автономная работа в норме, допущен к эксплуатации"}}
+{"type":"start","user":"titov","object":"ИВЛ-4087"}
+{"type":"start","user":"titov","object":"ДК-18"}
+{"type":"start","user":"titov","object":"БП-08"}
+{"type":"action","user":"titov","object":"ИВЛ-4087","action":"begin","value":5.1,"metadata":{"date":"2026-07-19","kind":"Периодическое ТО (ТО-2)"}}
+{"type":"action","user":"titov","object":"ДК-18","action":"measure","value":6.4,"metadata":{"date":"2026-07-19"}}
+{"type":"action","user":"titov","object":"ДК-18","action":"report","metadata":{"date":"2026-07-19","defect":"Повышенная погрешность датчика"}}
+{"type":"action","user":"titov","object":"ДК-18","action":"calibrate","value":1.1,"metadata":{"date":"2026-07-19","work":"Замена ячейки и калибровка"}}
+{"type":"action","user":"titov","object":"ДК-18","action":"test","metadata":{"date":"2026-07-19"}}
+{"type":"action","user":"titov","object":"БП-08","action":"measure","value":89,"metadata":{"date":"2026-07-19"}}
+{"type":"action","user":"titov","object":"БП-08","action":"test","metadata":{"date":"2026-07-19"}}
+{"type":"action","user":"titov","object":"ИВЛ-4087","action":"recheck","metadata":{"date":"2026-07-19"}}
+{"type":"action","user":"titov","object":"ИВЛ-4087","action":"sign","metadata":{"date":"2026-07-19","work":"Проверены объём и АКБ. Устранена повышенная погрешность датчика кислорода","parts":"Электрохимическая ячейка ДК-18 — 1 шт."}}
+{"type":"action","user":"sokolova","object":"ИВЛ-4087","action":"accept","metadata":{"date":"2026-07-19","decision":"После калибровки датчика аппарат работоспособен, допущен к эксплуатации"}}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"begin","value":12.4,"metadata":{"date":"2026-09-14","kind":"Внеплановое ТО (текущий ремонт)"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"measure","value":4.8,"metadata":{"date":"2026-09-14"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"report","metadata":{"date":"2026-09-14","defect":"Повышенная погрешность датчика"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"calibrate","value":1.4,"metadata":{"date":"2026-09-14","work":"Стендовая калибровка"}}
+{"type":"action","user":"gromov","object":"ДК-11","action":"test","metadata":{"date":"2026-09-14"}}
+{"type":"action","user":"gromov","object":"БП-04","action":"measure","value":88,"metadata":{"date":"2026-09-14"}}
+{"type":"action","user":"gromov","object":"БП-04","action":"test","metadata":{"date":"2026-09-14"}}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"adjust","value":3.8,"metadata":{"date":"2026-09-14","work":"Чистка клапана выдоха"}}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"recheck","metadata":{"date":"2026-09-14"}}
+{"type":"action","user":"gromov","object":"ИВЛ-4012","action":"sign","metadata":{"date":"2026-09-14","work":"По заявке отделения устранены отклонение подачи объёма и погрешность датчика. Тест АКБ пройден","parts":"Мембрана клапана выдоха — 1 шт."}}
+{"type":"action","user":"lebedeva","object":"ИВЛ-4012","action":"accept","metadata":{"date":"2026-09-14","decision":"Дефекты устранены, самотестирование пройдено, допущен к эксплуатации"}}
+{"type":"action","user":"titov","object":"ИВЛ-5108","action":"begin","value":7,"metadata":{"date":"2026-11-03","kind":"Периодическое ТО (ТО-1)"}}
+{"type":"action","user":"titov","object":"ДК-25","action":"measure","value":1.5,"metadata":{"date":"2026-11-03"}}
+{"type":"action","user":"titov","object":"ДК-25","action":"test","metadata":{"date":"2026-11-03"}}
+{"type":"action","user":"titov","object":"БП-19","action":"measure","value":91,"metadata":{"date":"2026-11-03"}}
+{"type":"action","user":"titov","object":"БП-19","action":"test","metadata":{"date":"2026-11-03"}}
+{"type":"action","user":"titov","object":"ИВЛ-5108","action":"sign","metadata":{"date":"2026-11-03","work":"Проверены подача объёма, датчик и АКБ. Дефектов не выявлено","parts":"Не менялись"}}
+{"type":"action","user":"karpov","object":"ИВЛ-5108","action":"accept","metadata":{"date":"2026-11-03","decision":"Изделие исправно, допущено к эксплуатации"}}

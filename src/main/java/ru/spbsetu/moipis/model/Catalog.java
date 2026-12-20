@@ -8,6 +8,7 @@ import ru.spbsetu.moipis.model.Model.State;
 import ru.spbsetu.moipis.model.Model.Template;
 import ru.spbsetu.moipis.model.Model.User;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -18,7 +19,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Resolves inherited parameters and initial object values at startup.
+ * Resolves the model at startup and keeps the current object snapshots.
  */
 public final class Catalog {
     private static final Set<String> SCALAR_TYPES = Set.of("integer", "decimal", "string");
@@ -39,6 +40,7 @@ public final class Catalog {
             resolveParameters(classId, new HashSet<>());
         }
         loadObjects(configuration.objects());
+        bindCompositions();
         for (DomainObject object : objects.values()) {
             if (object.links() != null) {
                 object.links().forEach((name, targets) -> {
@@ -64,7 +66,26 @@ public final class Catalog {
     }
 
     public Template template(String classId) {
-        return templates.get(classId);
+        for (String id = classId; id != null && classes.containsKey(id); id = classes.get(id).parent()) {
+            Template template = templates.get(id);
+            if (template != null && (id.equals(classId) || template.includeSubclasses())) {
+                return template;
+            }
+        }
+        return null;
+    }
+
+    public void updateNumber(String objectId, String parameter, BigDecimal value) {
+        DomainObject object = objects.get(objectId);
+        Parameter definition = parameters(object.classId()).get(parameter);
+        requireNumeric(definition, parameter);
+        if ("integer".equals(definition.type()) && value.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException("Expected integer: " + parameter);
+        }
+        var values = new LinkedHashMap<>(object.values());
+        values.put(parameter, value);
+        objects.put(objectId, new DomainObject(objectId, object.classId(),
+                Collections.unmodifiableMap(values), object.links()));
     }
 
     public Collection<DomainObject> objects() {
@@ -86,6 +107,9 @@ public final class Catalog {
 
     private void loadObjects(List<DomainObject> initialObjects) {
         for (DomainObject object : list(initialObjects)) {
+            if (!classes.containsKey(object.classId())) {
+                throw new IllegalArgumentException("Unknown object class: " + object.classId());
+            }
             Map<String, Object> values = new LinkedHashMap<>();
             for (Parameter parameter : parameters(object.classId()).values()) {
                 values.put(parameter.id(), initialValue(object, parameter));
@@ -99,6 +123,56 @@ public final class Catalog {
         }
     }
 
+    // Only owned parameters create process links. Ordinary associations remain directed.
+    private void bindCompositions() {
+        Map<String, String> owners = new LinkedHashMap<>();
+        for (DomainObject object : objects.values()) {
+            for (Parameter parameter : parameters(object.classId()).values()) {
+                if (!parameter.owned()) continue;
+                var ids = (List<?>) object.values().get(parameter.id());
+                for (Object id : ids) {
+                    if (!(id instanceof String child) || !objects.containsKey(child)
+                            || !isA(objects.get(child).classId(), parameter.type())) {
+                        throw new IllegalArgumentException("Invalid member of " + object.id() + "." + parameter.id() + ": " + id);
+                    }
+                    if (owners.putIfAbsent(child, object.id()) != null) {
+                        throw new IllegalArgumentException("Repeated owned member: " + child);
+                    }
+                }
+            }
+        }
+        checkOwnershipCycles(owners);
+        objects.replaceAll((id, object) -> {
+            Map<String, List<String>> links = new LinkedHashMap<>();
+            if (object.links() != null) links.putAll(object.links());
+            for (Parameter parameter : parameters(object.classId()).values()) {
+                if (parameter.owned()) {
+                    List<?> ids = (List<?>) object.values().get(parameter.id());
+                    addLink(links, parameter.id(), ids.stream().map(String.class::cast).toList());
+                }
+            }
+            if (owners.containsKey(id)) addLink(links, "owner", List.of(owners.get(id)));
+            return links.isEmpty() ? object : new DomainObject(id, object.classId(), object.values(),
+                    Collections.unmodifiableMap(links));
+        });
+    }
+
+    private static void checkOwnershipCycles(Map<String, String> owners) {
+        Set<String> checked = new HashSet<>();
+        for (String child : owners.keySet()) {
+            Set<String> path = new HashSet<>();
+            for (String id = child; id != null && !checked.contains(id); id = owners.get(id)) {
+                if (!path.add(id)) throw new IllegalArgumentException("Ownership cycle: " + id);
+            }
+            checked.addAll(path);
+        }
+    }
+
+    private static void addLink(Map<String, List<String>> links, String name, List<String> targets) {
+        if (links.containsKey(name)) throw new IllegalArgumentException("Duplicate composition link: " + name);
+        links.put(name, targets);
+    }
+
     private Object initialValue(DomainObject object, Parameter parameter) {
         // containsKey distinguishes an explicit null from an omitted value.
         boolean explicitlySet = object.values() != null && object.values().containsKey(parameter.id());
@@ -107,7 +181,19 @@ public final class Catalog {
         if (isComposition(parameter) && value == null) {
             return List.of();
         }
+        if (parameter.owned()) {
+            if (!(value instanceof List<?> ids) || ids.stream().anyMatch(java.util.Objects::isNull)) {
+                throw new IllegalArgumentException("Expected member list: " + object.id() + "." + parameter.id());
+            }
+            return List.copyOf(ids);
+        }
         return value;
+    }
+
+    private static void requireNumeric(Parameter definition, String name) {
+        if (definition == null || !Set.of("integer", "decimal").contains(definition.type())) {
+            throw new IllegalArgumentException("Expected numeric parameter: " + name);
+        }
     }
 
     private void loadTemplates(List<Template> processTemplates) {
@@ -117,6 +203,11 @@ public final class Catalog {
             }
             if (templates.putIfAbsent(template.classId(), template) != null) {
                 throw new IllegalArgumentException("Multiple templates for class: " + template.classId());
+            }
+            for (var action : index(template.actions(), Model.Action::id).values()) {
+                if (action.write() != null) {
+                    requireNumeric(parameters(template.classId()).get(action.write()), action.write());
+                }
             }
 
             long initialStateCount = list(template.states()).stream().filter(State::initial).count();
@@ -141,6 +232,10 @@ public final class Catalog {
             parameters.putAll(resolveParameters(objectClass.parent(), visiting));
         }
         for (Parameter parameter : list(objectClass.parameters())) {
+            if (parameter.owned() && (!isComposition(parameter) || !classes.containsKey(parameter.type())
+                    || "owner".equals(parameter.id()))) {
+                throw new IllegalArgumentException("Invalid owned parameter: " + parameter.id());
+            }
             Parameter inherited = parameters.get(parameter.id());
             if (inherited != null && !inherited.type().equals(parameter.type())) {
                 throw new IllegalArgumentException("Cannot change inherited type: " + parameter.id());

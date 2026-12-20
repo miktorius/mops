@@ -20,13 +20,28 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    mockitoAgent
+}
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'tools.jackson.dataformat:jackson-dataformat-yaml'
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    mockitoAgent('org.mockito:mockito-core') { transitive = false }
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('test') {
     useJUnitPlatform()
+    jvmArgs "-javaagent:${configurations.mockitoAgent.singleFile}"
+}
+
+tasks.register('demoTor', JavaExec) {
+    group = 'application'
+    description = 'Replay the five maintenance records from assignment 3-2'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ru.spbsetu.moipis.MopsApplication'
+    systemProperty 'stdout.encoding', 'UTF-8'
+    args '--replay', 'examples/medtech.yaml', 'examples/medtech.jsonl', 'logs'
 }

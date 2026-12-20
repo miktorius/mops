@@ -6,8 +6,8 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.math.BigDecimal;
 import java.util.ArrayDeque;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -18,6 +18,7 @@ public final class ProcessService {
     private final AuditLog audit;
     private final JsonMapper mapper = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
 
@@ -31,7 +32,8 @@ public final class ProcessService {
         try {
             message = mapper.readValue(source, Object.class);
         } catch (RuntimeException exception) {
-            var result = new Result(UUID.randomUUID(), null, "command", null, source, null, null, null, null, "error", "Invalid JSON command");
+            var result = new Result(UUID.randomUUID(), null, "command", null, source, null, null,
+                    null, null, "error", "Invalid JSON command", null);
             audit.write(result);
             return result;
         }
@@ -55,13 +57,16 @@ public final class ProcessService {
     private record Pending(ProcessEngine.Event event, UUID parentId) {}
 
     private Result step(Object message, String user, String object, ProcessEngine.Event event, UUID parentId,
-                        ArrayDeque<Pending> queue, Supplier<List<ProcessEngine.Event>> execute) {
+                        ArrayDeque<Pending> queue, Supplier<ProcessEngine.Execution> execute) {
         UUID id = UUID.randomUUID();
         String stateBefore = state(object);
         String status = "accepted";
         String reason = null;
+        ProcessEngine.Change change = null;
         try {
-            for (var emitted : execute.get()) {
+            var execution = execute.get();
+            change = execution.change();
+            for (var emitted : execution.events()) {
                 queue.addLast(new Pending(emitted, id));
             }
         } catch (ProcessEngine.Rejected exception) {
@@ -72,7 +77,7 @@ public final class ProcessService {
             reason = exception.getMessage();
         }
         var result = new Result(id, parentId, event == null ? "command" : "event", event,
-                message, user, object, stateBefore, state(object), status, reason);
+                message, user, object, stateBefore, state(object), status, reason, change);
         audit.write(result);
         return result;
     }
@@ -81,10 +86,21 @@ public final class ProcessService {
         String type = required(message, "type");
         String user = required(message, "user");
         String object = required(message, "object");
+        var fields = (Map<?, ?>) message;
+        if (fields.containsKey("metadata") && !(fields.get("metadata") instanceof Map<?, ?>)) {
+            throw new IllegalArgumentException("Expected metadata object");
+        }
+        BigDecimal value = null;
+        if (fields.containsKey("value")) {
+            if (!type.equals("action") || !(fields.get("value") instanceof Number number)) {
+                throw new IllegalArgumentException("Expected numeric action value");
+            }
+            value = new BigDecimal(number.toString());
+        }
 
         return switch (type) {
             case "start" -> new Start(user, object);
-            case "action" -> new Action(user, object, required(message, "action"));
+            case "action" -> new Action(user, object, required(message, "action"), value);
             default -> throw new IllegalArgumentException("Unknown command type: " + type);
         };
     }
@@ -120,24 +136,25 @@ public final class ProcessService {
             @JsonProperty("state_before") String stateBefore,
             @JsonProperty("state_after") String stateAfter,
             String result,
-            String reason
+            String reason,
+            ProcessEngine.Change change
     ) {}
 
     public sealed interface Command permits Start, Action {
-        List<ProcessEngine.Event> execute(ProcessEngine engine);
+        ProcessEngine.Execution execute(ProcessEngine engine);
     }
 
     public record Start(String user, String object) implements Command {
         @Override
-        public List<ProcessEngine.Event> execute(ProcessEngine engine) {
-            return engine.execute("start", user, object, null);
+        public ProcessEngine.Execution execute(ProcessEngine engine) {
+            return engine.execute("start", user, object, null, null);
         }
     }
 
-    public record Action(String user, String object, String action) implements Command {
+    public record Action(String user, String object, String action, BigDecimal value) implements Command {
         @Override
-        public List<ProcessEngine.Event> execute(ProcessEngine engine) {
-            return engine.execute("action", user, object, action);
+        public ProcessEngine.Execution execute(ProcessEngine engine) {
+            return engine.execute("action", user, object, action, value);
         }
     }
 }
