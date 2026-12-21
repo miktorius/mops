@@ -28,6 +28,7 @@ class MaintenanceScenarioTests {
         var states = new HashMap<String, String>();
         for (var entry : entries) {
             assertEquals("accepted", entry.get("result").asString());
+            assertTrue(entry.get("changes").isArray());
             String object = entry.get("object").asString();
             String previous = states.put(object, entry.get("state_after").asString());
             if (previous == null) {
@@ -39,6 +40,7 @@ class MaintenanceScenarioTests {
             if (entry.get("kind").asString().equals("command")) {
                 commands.put(entry.get("id").asString(), entry);
             } else {
+                assertTrue(entry.get("command").isNull());
                 var cause = commands.get(entry.get("parent_id").asString());
                 assertNotNull(cause);
                 assertEquals(cause.get("object"), entry.at("/event/source"));
@@ -87,6 +89,8 @@ class MaintenanceScenarioTests {
 
     private void assertChange(JsonNode entry, String object, String parameter, double before, double after) {
         assertEquals(object, entry.get("object").asString());
+        assertEquals(1, entry.get("changes").size());
+        assertEquals(entry.at("/changes/0"), entry.get("change"));
         assertEquals(parameter, entry.at("/change/parameter").asString());
         assertEquals(before, entry.at("/change/before").asDouble());
         assertEquals(after, entry.at("/change/after").asDouble());

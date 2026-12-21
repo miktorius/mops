@@ -1,7 +1,8 @@
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const NODE_WIDTH = 184;
 const NODE_HEIGHT = 84;
-const COLUMN_GAP = 296;
+const COLUMN_GAP = 332;
+const LANE_GAP = 66;
 const ROW_GAP = 156;
 
 function svgElement(tag, attributes = {}, text) {
@@ -58,7 +59,7 @@ export function layoutProcess(template) {
     }
 
     const rowCount = Math.max(1, ...[...columns.values()].map(column => column.length));
-    const top = 44 + backEdges.size * 40;
+    const top = 44 + backEdges.size * LANE_GAP;
     const positions = new Map();
     for (const [rank, column] of columns) {
         column.forEach((state, row) => positions.set(state.id, {
@@ -74,7 +75,7 @@ export function layoutProcess(template) {
     return {
         positions, backEdges, longEdges, top, bottom,
         width: 140 + Math.max(0, ...ranks.values()) * COLUMN_GAP + NODE_WIDTH,
-        height: bottom + 56 + longEdges.length * 44,
+        height: bottom + 56 + longEdges.length * LANE_GAP,
     };
 }
 
@@ -118,7 +119,7 @@ function edgeGeometry(transition, layout) {
 
     const centerX = position => position.x + NODE_WIDTH / 2;
     if (layout.backEdges.has(transition)) {
-        const lane = layout.top - 36 - [...layout.backEdges].indexOf(transition) * 40;
+        const lane = layout.top - 48 - [...layout.backEdges].indexOf(transition) * LANE_GAP;
         const sourceX = centerX(source) + 16;
         const targetX = centerX(target) - 16;
         return {
@@ -131,16 +132,13 @@ function edgeGeometry(transition, layout) {
         };
     }
     if (layout.longEdges.includes(transition)) {
-        const lane = layout.bottom + 44 + layout.longEdges.indexOf(transition) * 44;
-        const sourceX = source.x + NODE_WIDTH + 24;
-        const sourceY = source.y + NODE_HEIGHT / 2;
-        const targetX = target.x - 24;
-        const targetY = target.y + NODE_HEIGHT / 2;
+        const lane = layout.bottom + 44 + layout.longEdges.indexOf(transition) * LANE_GAP;
+        const sourceX = centerX(source) + 16;
+        const targetX = centerX(target) - 16;
         return {
             path: roundedPath([
-                {x: source.x + NODE_WIDTH, y: sourceY}, {x: sourceX, y: sourceY},
-                {x: sourceX, y: lane}, {x: targetX, y: lane},
-                {x: targetX, y: targetY}, {x: target.x, y: targetY},
+                {x: sourceX, y: source.y + NODE_HEIGHT}, {x: sourceX, y: lane},
+                {x: targetX, y: lane}, {x: targetX, y: target.y + NODE_HEIGHT},
             ]),
             labelX: (sourceX + targetX) / 2,
             labelY: lane,
@@ -191,7 +189,7 @@ export function renderProcess(container, template, currentState, lastCommand, la
         role: 'img',
         'aria-label': `${template.title || template.process}. ${currentState ? 'Текущее состояние: ' + labels.state(currentState) : 'Процесс ещё не запущен'}`,
     });
-    svg.style.minWidth = `${Math.max(1120, layout.width * 0.85)}px`;
+    svg.style.minWidth = `${Math.max(1120, layout.width * 0.78)}px`;
     const definitions = svgElement('defs');
     for (const [id, color] of [['arrow', '#a3afc1'], ['arrow-active', '#218352']]) {
         const marker = svgElement('marker', {
@@ -203,20 +201,38 @@ export function renderProcess(container, template, currentState, lastCommand, la
     }
     svg.append(definitions);
 
-    for (const transition of template.transitions || []) {
-        const trigger = transition.on_event ? 'Событие ' + transition.on_event : labels.action(transition.action);
+    // Adjacent states share a single horizontal arrow. Keep each trigger and condition visible.
+    const paths = svgElement('g');
+    svg.append(paths);
+    const routes = new Map();
+    for (const edge of template.transitions || []) {
+        const key = layout.backEdges.has(edge) || layout.longEdges.includes(edge)
+            ? edge : JSON.stringify([edge.from, edge.to]);
+        if (!routes.has(key)) routes.set(key, []);
+        routes.get(key).push(edge);
+    }
+    const trigger = edge => edge.on_event ? 'Событие ' + edge.on_event : labels.action(edge.action);
+    for (const edges of routes.values()) {
+        const transition = edges[0];
         const geometry = edgeGeometry(transition, layout);
         if (!geometry) continue;
         const isLast = lastCommand?.result === 'accepted'
             && lastCommand.state_before === transition.from
             && lastCommand.state_after === transition.to
-            && transition.action && lastCommand.command?.action === transition.action;
+            && edges.some(edge => edge.action && lastCommand.command?.action === edge.action);
         const group = svgElement('g', {class: `edge${isLast ? ' last' : ''}`});
-        group.append(svgElement('title', {}, `${trigger} → ${labels.state(transition.to)}\n${labels.condition(transition.condition)}`));
-        group.append(svgElement('path', {
+        const details = edges.map(edge => {
+            const lines = [trigger(edge) + ' → ' + labels.state(edge.to), labels.condition(edge.condition)];
+            if (edge.after_condition) lines.push('После ввода: ' + labels.condition(edge.after_condition));
+            return lines.join('\n');
+        });
+        group.append(svgElement('title', {}, details.join('\n\n')));
+        const line = svgElement('g', {class: group.getAttribute('class')});
+        line.append(group.firstChild.cloneNode(true), svgElement('path', {
             d: geometry.path, class: 'edge-path', 'marker-end': `url(#${isLast ? 'arrow-active' : 'arrow'})`,
         }));
-        const labelLines = wrapTitle(trigger, 18);
+        paths.append(line);
+        const labelLines = wrapTitle([...new Set(edges.map(trigger))].join(' или '), 18);
         const labelWidth = Math.max(...labelLines.map(line => line.length)) * 6 + 18;
         const labelHeight = labelLines.length * 14 + 10;
         group.append(svgElement('rect', {
@@ -250,8 +266,12 @@ export function renderProcess(container, template, currentState, lastCommand, la
         const text = svgElement('text', {x: NODE_WIDTH / 2, y: titleLines.length > 1 ? 29 : 37, class: 'node-title', 'text-anchor': 'middle'});
         titleLines.forEach((line, index) => text.append(svgElement('tspan', {x: NODE_WIDTH / 2, dy: index ? 16 : 0}, line)));
         group.append(text);
-        group.append(svgElement('text', {x: NODE_WIDTH / 2, y: 68, class: 'node-caption', 'text-anchor': 'middle'},
-            state.final ? 'Конец процесса' : state.initial ? 'Начальное состояние' : labels.roles(state.roles)));
+        const caption = state.final ? 'Конец процесса' : state.initial ? 'Начальное состояние' : labels.roles(state.roles);
+        const lines = wrapTitle(caption, 28);
+        lines.forEach((line, index) => group.append(svgElement('text', {
+            x: NODE_WIDTH / 2, y: 68 - (lines.length - 1) * 6 + index * 12,
+            class: 'node-caption', 'text-anchor': 'middle',
+        }, line)));
         svg.append(group);
         if (state.initial) {
             svg.append(svgElement('circle', {cx: x - 34, cy: y + NODE_HEIGHT / 2, r: 5, fill: '#778399'}));

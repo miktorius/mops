@@ -164,10 +164,130 @@ class MaintenanceTests {
     }
 
     @Test
-    void rejectsUnknownOrNonNumericWriteTargets() {
+    void rejectsUnknownReadOnlyOrCompositeWriteTargets() {
         for (String field : List.of("unknown", "model", "sensor")) {
             assertThrows(IllegalArgumentException.class, () -> configure(yaml.replace("write: deviation", "write: " + field)));
         }
+    }
+
+    @Test
+    void replacementCommitsAllFieldsAndKeepsMetadataSeparate() {
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        write("ИВЛ-4012", "begin", 5);
+        write("БП-04", "measure", 58);
+        act("gromov", "БП-04", "report");
+        var before = catalog.object("БП-04");
+        for (String invalid : List.of("""
+                {"capacity":96,"module":7}
+                """, """
+                {"capacity":96,"module":" "}
+                """, """
+                {"capacity":96,"owner":"ИВЛ-4087"}
+                """, """
+                {"module":"M-02"}
+                """)) {
+            var rejected = service.sendJson("""
+                    {"type":"action","user":"gromov","object":"БП-04","action":"replace","values":%s}
+                    """.formatted(invalid));
+            assertEquals("error", rejected.result());
+            assertTrue(rejected.changes().isEmpty());
+            assertSame(before, catalog.object("БП-04"));
+            assertEquals("fault", engine.instance("БП-04").state());
+        }
+        var result = service.sendJson("""
+                {"type":"action","user":"gromov","object":"БП-04","action":"replace",
+                 "values":{"capacity":96,"module":"М-02"},"metadata":{"work":"Замена"}}
+                """);
+        assertEquals("accepted", result.result());
+        assertNull(result.change());
+        assertEquals(2, result.changes().size());
+        assertTrue(result.changes().contains(new ProcessEngine.Change("module", "Не указан", "М-02")));
+        assertTrue(result.changes().contains(new ProcessEngine.Change("capacity", new BigDecimal(58), new BigDecimal(96))));
+        assertEquals(Map.of("work", "Замена"), ((Map<?, ?>) log.getLast().command()).get("metadata"));
+        assertEquals(Map.of("capacity", new BigDecimal(96), "module", "М-02"), catalog.object("БП-04").values());
+        assertEquals(before.links(), catalog.object("БП-04").links());
+    }
+
+    @Test
+    void breakdownUsesProposedReadingAndRequiresRepairBeforeReplacement() {
+        configure(yaml.replace("default: Не указан", "default: М-01"));
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        assertEquals("rejected", write("БП-04", "breakdown", 90).result());
+        assertNull(catalog.object("БП-04").values().get("capacity"));
+        assertEquals(4, log.size());
+        var fault = write("БП-04", "breakdown", 58);
+        assertEquals(fault.id(), log.getLast().parentId());
+        assertEquals("requested", engine.instance("ИВЛ-4012").state());
+        assertEquals("rejected", write("БП-04", "replace", 96).result());
+        assertEquals("repair", write("ИВЛ-4012", "begin", 4).stateAfter());
+        assertEquals("checking", engine.instance("ДК-11").state());
+        assertEquals("fault", engine.instance("БП-04").state());
+        var result = write("БП-04", "replace", 96);
+        assertEquals(2, result.changes().size());
+        assertEquals("Не указан", catalog.object("БП-04").values().get("module"));
+        act("gromov", "БП-04", "test");
+        write("ДК-11", "measure", 1.8);
+        act("gromov", "ДК-11", "test");
+        assertEquals("service", act("gromov", "ИВЛ-4012", "recheck").stateAfter());
+        assertEquals("rejected", write("ДК-11", "breakdown", 7).result());
+        act("gromov", "ИВЛ-4012", "sign");
+        act("lebedeva", "ИВЛ-4012", "accept");
+        assertEquals("fault", write("ДК-11", "breakdown", 7).stateAfter());
+        assertEquals("requested", engine.instance("ИВЛ-4012").state());
+        assertEquals("repair", write("ИВЛ-4012", "begin", 4).stateAfter());
+        assertEquals("measured", write("ДК-11", "calibrate", 1).stateAfter());
+    }
+
+    @Test
+    void requestUsesTransitionRoleAndWritingAlsoRequiresUpdateRole() {
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        assertEquals("rejected", act("gromov", "ИВЛ-4012", "request").result());
+        assertEquals("requested", act("lebedeva", "ИВЛ-4012", "request").stateAfter());
+        assertEquals("repair", write("ИВЛ-4012", "begin", 4).stateAfter());
+        checkNodes("ДК-11", "БП-04", "test");
+        assertEquals("service", act("gromov", "ИВЛ-4012", "recheck").stateAfter());
+
+        configure(yaml.replace("update_roles: [engineer]", "update_roles: [clinic]"));
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        assertEquals("rejected", write("ИВЛ-4012", "begin", 4).result());
+        assertNull(catalog.object("ИВЛ-4012").values().get("deviation"));
+        assertEquals("ready", engine.instance("ДК-11").state());
+    }
+
+    @Test
+    void customReverseLinksWorkForEventsAndEventCanSetAString() {
+        String model = yaml.replace("owned: true", "owned: true, reverse: device").replace("owner", "device");
+        int battery = model.indexOf("process: battery_check");
+        configure(model.substring(0, battery) + model.substring(battery)
+                .replace("source: device, to: checking}", "source: device, to: checking, set: {module: M-01}}"));
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        assertEquals(List.of("ИВЛ-4012"), catalog.object("БП-04").linked("device"));
+        write("ИВЛ-4012", "begin", 5);
+        assertEquals("event", log.getLast().kind());
+        assertEquals("M-01", log.getLast().change().after());
+        assertEquals("M-01", catalog.object("БП-04").values().get("module"));
+    }
+
+    @Test
+    void rejectsMixedInputAndUntrustedAssignments() {
+        start("ИВЛ-4012", "ДК-11", "БП-04");
+        assertEquals("error", service.sendJson("""
+                {"type":"action","user":"gromov","object":"ИВЛ-4012","action":"begin",
+                 "value":1,"values":{"deviation":2}}
+                """).result());
+        assertEquals("error", service.sendJson("""
+                {"type":"action","user":"gromov","object":"ИВЛ-4012","action":"begin",
+                 "values":{"deviation":1,"deviation":2}}
+                """).result());
+        assertEquals("error", service.sendJson("""
+                {"type":"action","user":"gromov","object":"ИВЛ-4012","action":"begin",
+                 "values":{"deviation":1,"year":2024}}
+                """).result());
+        assertNull(catalog.object("ИВЛ-4012").values().get("deviation"));
+        for (String invalid : List.of("capacity: 3.5", "module: 42", "missing: 0")) {
+            assertThrows(IllegalArgumentException.class, () -> configure(yaml.replace("module: Не указан", invalid)));
+        }
+        assertThrows(IllegalArgumentException.class, () -> configure(yaml.replace("[capacity, module]", "[capacity, capacity]")));
     }
 
     @Test

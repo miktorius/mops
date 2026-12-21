@@ -41,13 +41,16 @@
         </div>
         <div class="action-bar">
             <label>Действие <select id="action"></select></label>
-            <label id="measurement" hidden>
-                <span id="parameter"></span>
-                <input id="value" type="number" step="any" required>
-            </label>
+            <div id="measurement"></div>
             <button id="execute" type="button" disabled>Выполнить</button>
             <span id="action-hint" class="muted"></span>
         </div>
+        <details id="notes">
+            <summary>Метаданные команды</summary>
+            <p class="muted">Например, date — дата работ, work — описание. Поля попадут в журнал только с этой командой.</p>
+            <div id="metadata"></div>
+            <button type="button" class="secondary" id="add-field">Добавить поле</button>
+        </details>
         <div id="result" class="result" role="status" aria-live="polite">Запустите процесс над выбранным объектом.</div>
     </section>
 

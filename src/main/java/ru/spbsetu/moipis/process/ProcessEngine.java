@@ -1,6 +1,8 @@
 package ru.spbsetu.moipis.process;
 
 import ru.spbsetu.moipis.model.Catalog;
+import ru.spbsetu.moipis.model.ObjectState;
+import ru.spbsetu.moipis.model.Model.Action;
 import ru.spbsetu.moipis.model.Model.Instance;
 import ru.spbsetu.moipis.model.Model.State;
 import ru.spbsetu.moipis.model.Model.Template;
@@ -13,6 +15,8 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 
 import static ru.spbsetu.moipis.model.Catalog.list;
 
@@ -21,6 +25,7 @@ public final class ProcessEngine {
     private final Catalog catalog;
     private final Map<String, Instance> instances = new LinkedHashMap<>();
     private final Map<Transition, Conditions.Expression> conditions = new IdentityHashMap<>();
+    private final Map<Transition, Conditions.Expression> afterConditions = new IdentityHashMap<>();
 
     public ProcessEngine(Catalog catalog) {
         this(catalog, new Conditions(catalog));
@@ -32,7 +37,9 @@ public final class ProcessEngine {
             list(template.predicates()).forEach(interpreter::validate);
             for (Transition transition : list(template.transitions())) {
                 if ((transition.action() == null) == (transition.onEvent() == null)
-                        || (transition.onEvent() != null) != (transition.source() != null)
+                        || (transition.onEvent() != null) != (transition.source() != null || !list(transition.sources()).isEmpty())
+                        || (transition.source() != null && transition.sources() != null)
+                        || (transition.onEvent() != null && transition.roles() != null)
                         || template.states().stream().noneMatch(state -> state.id().equals(transition.to()))) {
                     throw new IllegalArgumentException("Invalid transition: " + transition);
                 }
@@ -41,16 +48,44 @@ public final class ProcessEngine {
                         throw new IllegalArgumentException("Invalid emission: " + emission);
                     }
                 }
+                afterConditions.put(transition, interpreter.compile(template, transition.afterCondition(), this::instance));
                 conditions.put(transition, interpreter.compile(template, transition.condition(), this::instance));
             }
         }
     }
 
     public record Event(String event, String source, String recipient) {}
-    public record Change(String parameter, Object before, BigDecimal after) {}
-    public record Execution(List<Event> events, Change change) {}
+    public record Change(String parameter, Object before, Object after) {}
+    public record Execution(List<Event> events, List<Change> changes) {}
+    private record Match(Transition transition, ObjectState state, List<Change> changes) {}
 
-    public Execution execute(String type, String userId, String objectId, String action, BigDecimal value) {
+    /** A scalar is shorthand for the only required input of an action. */
+    public record Inputs(Object value, Map<String, Object> values) {
+        static final Inputs EMPTY = new Inputs(null, Map.of());
+
+        Map<String, Object> bind(List<String> fields, Map<String, Object> defaults) {
+            var updates = new LinkedHashMap<>(defaults);
+            if (!fields.containsAll(values.keySet())) {
+                throw new IllegalArgumentException("Unexpected fields for action: " + values.keySet());
+            }
+            if (value != null) {
+                var required = fields.size() == 1 ? fields : fields.stream().filter(id -> !defaults.containsKey(id)).toList();
+                if (required.size() != 1) throw new IllegalArgumentException("Expected named values");
+                updates.put(required.getFirst(), value);
+            }
+            for (String id : fields) {
+                if (values.containsKey(id)) updates.put(id, values.get(id));
+                if (!updates.containsKey(id)) throw new IllegalArgumentException("Missing value: " + id);
+            }
+            return updates;
+        }
+    }
+
+    public Execution execute(String type, String userId, String objectId, String action) {
+        return execute(type, userId, objectId, action, Inputs.EMPTY);
+    }
+
+    public Execution execute(String type, String userId, String objectId, String action, Inputs inputs) {
         User user = catalog.user(userId);
         var object = catalog.object(objectId);
         require(user != null, "Unknown user: " + userId);
@@ -61,10 +96,10 @@ public final class ProcessEngine {
 
         if (type.equals("start")) {
             start(user, objectId, template);
-            return new Execution(List.of(), null);
+            return new Execution(List.of(), List.of());
         }
         require("action".equals(type) && action != null, "Invalid action command");
-        return act(user, objectId, action, template, value);
+        return act(user, objectId, action, template, inputs);
     }
 
     public Instance instance(String objectId) {
@@ -77,7 +112,7 @@ public final class ProcessEngine {
 
     private void start(User user, String objectId, Template template) {
         require(!instances.containsKey(objectId), "Process already started");
-        authorize(user, template.createRoles());
+        require(hasRole(user, template.createRoles()), "Required role: " + list(template.createRoles()));
 
         State initialState = template.states().stream()
                 .filter(State::initial)
@@ -87,73 +122,106 @@ public final class ProcessEngine {
         instances.put(objectId, instance);
     }
 
-    private Execution act(User user, String objectId, String action, Template template, BigDecimal value) {
-        Instance current = instances.get(objectId);
+    private Execution act(User user, String objectId, String action, Template template, Inputs inputs) {
+        Instance current = instance(objectId);
         require(current != null, "Process not started");
-
-        State currentState = template.states().stream()
-                .filter(state -> state.id().equals(current.state()))
-                .findFirst()
-                .orElseThrow();
-        require(!currentState.terminal(), "Process is completed");
-        authorize(user, currentState.roles());
-
-        String parameter = list(template.actions()).stream()
-                .filter(item -> action.equals(item.id()) && item.write() != null)
-                .map(item -> item.write()).findFirst().orElse(null);
-        if ((parameter == null) != (value == null)) {
-            throw new IllegalArgumentException(parameter == null ? "Unexpected value" : "Missing value: " + parameter);
+        var fields = list(template.actions()).stream().filter(item -> action.equals(item.id()))
+                .map(Action::write).findFirst().orElse(List.of());
+        if (fields.isEmpty() && (inputs.value() != null || !inputs.values().isEmpty())) {
+            throw new IllegalArgumentException("Unexpected value for action: " + action);
         }
-        Change change = parameter == null ? null
-                : new Change(parameter, catalog.object(objectId).values().get(parameter), value);
-        return transition(template, current, action, action, change,
+        return transition(template, current, action, user, inputs, fields,
                 candidate -> action.equals(candidate.action()));
     }
 
     public Execution deliver(Event event) {
         Instance current = instance(event.recipient());
         require(current != null, "Process not started");
-        var recipient = catalog.object(event.recipient());
-        Template template = catalog.template(recipient.classId());
-        require(template.states().stream().noneMatch(state -> state.terminal() && state.id().equals(current.state())),
-                "Process is completed");
-        return transition(template, current, event.event(), current.lastAction(), null,
-                candidate -> event.event().equals(candidate.onEvent()) && recipient.linked(candidate.source()).contains(event.source()));
+        var recipient = catalog.object(current.object());
+        return transition(catalog.template(recipient.classId()), current, event.event(), null, Inputs.EMPTY,
+                List.of(), candidate -> event.event().equals(candidate.onEvent())
+                        && candidate.senders().stream().anyMatch(link -> recipient.linked(link).contains(event.source())));
     }
 
-    private Execution transition(Template template, Instance current, String trigger, String lastAction, Change change,
-                                   java.util.function.Predicate<Transition> accepts) {
-        List<Transition> candidates = list(template.transitions()).stream()
-                .filter(candidate -> candidate.from().equals(current.state()))
-                .filter(accepts)
-                .toList();
+    private Execution transition(Template template, Instance current, String trigger, User user, Inputs inputs,
+                                 List<String> fields, Predicate<Transition> accepts) {
+        State state = template.states().stream().filter(s -> s.id().equals(current.state())).findFirst().orElseThrow();
+        require(!state.terminal(), "Process is completed");
+        var candidates = list(template.transitions()).stream()
+                .filter(t -> t.from().equals(current.state())).filter(accepts).toList();
         require(!candidates.isEmpty(), "No matching transition: " + trigger);
-        var object = catalog.object(current.object());
-        List<Transition> matches = candidates.stream()
-                .filter(transition -> conditions.get(transition).evaluate(object))
-                .toList();
-        require(!matches.isEmpty(), "Transition condition is false");
-        if (matches.size() > 1) {
-            throw new IllegalStateException("Ambiguous transition: " + trigger);
+
+        List<Match> matches = new ArrayList<>();
+        List<String> deniedRoles = null;
+        boolean authorized = false;
+        IllegalArgumentException invalidInput = null;
+        for (Transition candidate : candidates) {
+            if (user != null) {
+                var roles = candidate.roles() == null ? list(state.roles()) : candidate.roles();
+                if (!hasRole(user, roles)) {
+                    deniedRoles = roles;
+                    continue;
+                }
+                boolean writes = !fields.isEmpty() || !candidate.defaults().isEmpty();
+                if (writes && template.updateRoles() != null && !hasRole(user, template.updateRoles())) {
+                    deniedRoles = template.updateRoles();
+                    continue;
+                }
+            }
+            authorized = true;
+            ObjectState staged = catalog.state(current.object());
+            if (!conditions.get(candidate).evaluate(staged.original())) continue;
+            // Alternatives may supply different defaults for the same action.
+            Map<String, Object> updates;
+            try {
+                updates = inputs.bind(fields, candidate.defaults());
+                staged.stage(updates, template.updateRoles() == null);
+            } catch (IllegalArgumentException error) {
+                invalidInput = error;
+                continue;
+            }
+            if (!afterConditions.get(candidate).evaluate(staged.snapshot())) continue;
+            matches.add(new Match(candidate, staged, changes(staged, updates)));
         }
-        Transition selected = matches.getFirst();
+        require(authorized, "Required role: " + deniedRoles);
+        if (matches.isEmpty() && invalidInput != null) throw invalidInput;
+        require(!matches.isEmpty(), "Transition condition is false");
+        if (matches.size() > 1) throw new IllegalStateException("Ambiguous transition: " + trigger);
+
+        String lastAction = user == null ? current.lastAction() : trigger;
+        return applyTransition(current, lastAction, matches.getFirst());
+    }
+
+    private Execution applyTransition(Instance current, String lastAction, Match match) {
+        var object = match.state().snapshot();
         List<Event> events = new ArrayList<>();
-        for (var emission : list(selected.emit())) {
+        for (var emission : list(match.transition().emit())) {
             var recipients = object.linked(emission.to());
             require(!recipients.isEmpty(), "No recipients for link: " + emission.to());
             for (String recipient : recipients) {
                 events.add(new Event(emission.event(), object.id(), recipient));
             }
         }
-        // Check the previous state and all event targets before committing either change.
-        if (change != null) catalog.updateNumber(object.id(), change.parameter(), change.after());
-        instances.put(object.id(), new Instance(object.id(), template.process(), selected.to(), lastAction));
-        return new Execution(events, change);
+        // No mutation until the transition is unique and every outgoing link has recipients.
+        catalog.commit(match.state());
+        instances.put(object.id(), new Instance(object.id(), current.template(), match.transition().to(), lastAction));
+        return new Execution(List.copyOf(events), match.changes());
     }
 
-    private static void authorize(User user, List<String> allowedRoles) {
-        boolean hasAllowedRole = list(user.roles()).stream().anyMatch(list(allowedRoles)::contains);
-        require(hasAllowedRole, "Required role: " + list(allowedRoles));
+    private static List<Change> changes(ObjectState staged, Map<String, Object> updates) {
+        List<Change> result = new ArrayList<>();
+        for (String id : updates.keySet()) {
+            Object before = staged.original().values().get(id);
+            Object after = staged.snapshot().values().get(id);
+            boolean same = before instanceof Number n && after instanceof BigDecimal d
+                    ? new BigDecimal(n.toString()).compareTo(d) == 0 : Objects.equals(before, after);
+            if (!same) result.add(new Change(id, before, after));
+        }
+        return List.copyOf(result);
+    }
+
+    private static boolean hasRole(User user, List<String> allowedRoles) {
+        return list(user.roles()).stream().anyMatch(list(allowedRoles)::contains);
     }
 
     private static void require(boolean allowed, String reason) {

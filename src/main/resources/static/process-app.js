@@ -4,7 +4,7 @@ const element = id => document.getElementById(id);
 const elements = Object.fromEntries([
     'user', 'object', 'action', 'start', 'execute', 'refresh', 'notice', 'roles',
     'process-title', 'current-state', 'diagram', 'action-hint', 'result',
-    'object-title', 'object-values', 'transitions', 'result-json', 'measurement', 'parameter', 'value',
+    'object-title', 'object-values', 'transitions', 'result-json', 'measurement', 'metadata', 'add-field', 'notes',
 ].map(id => [id, element(id)]));
 
 let model;
@@ -33,11 +33,84 @@ function selectedTemplate(object = selectedObject()) {
     }
 }
 
-function renderMeasurement() {
-    const write = selectedTemplate()?.actions?.find(item => item.id === elements.action.value)?.write;
-    elements.measurement.hidden = !write;
-    elements.value.disabled = busy || !write;
-    if (write) elements.parameter.textContent = classParameters(selectedObject().class).get(write)?.title || write;
+function renderInputs(template, state, transitions) {
+    const action = template?.actions?.find(item => item.id === elements.action.value);
+    const selected = transitions.filter(t => t.action === action?.id && t.action);
+    const roles = [...new Set(selected.flatMap(t => t.roles ?? state.roles ?? []))];
+    elements['action-hint'].textContent = state?.final ? 'Процесс завершён'
+        : selected.length ? 'Доступно для ролей: ' + roleNames(roles)
+            : state ? 'Ожидание события' : template ? 'Запуск разрешён: ' + roleNames(template.create_roles) : '';
+    if (template?.update_roles && template.update_roles.join() !== roles.join() && selected.some(t => action.write.length || Object.keys(t.set ?? {}).length)) {
+        elements['action-hint'].textContent += ' · Запись: ' + roleNames(template.update_roles);
+    }
+    const key = JSON.stringify([elements.object.value, state?.id, action?.id]);
+    if (elements.measurement.dataset.key !== key) {
+        elements.measurement.dataset.key = key;
+        const parameters = classParameters(selectedObject()?.class);
+        const labels = (action?.write || []).map((name, index) => {
+            const parameter = parameters.get(name);
+            const label = document.createElement('label');
+            const input = document.createElement('input');
+            input.id = index === 0 ? 'value' : 'value-' + index;
+            input.dataset.parameter = name;
+            input.type = parameter.type === 'string' ? 'text' : 'number';
+            if (input.type === 'number') input.step = parameter.type === 'integer' ? '1' : 'any';
+            input.required = !selected.some(t => Object.hasOwn(t.set ?? {}, name));
+            label.textContent = (parameter.title || name) + (input.required ? '' : ' (необязательно)');
+            if (!input.required) input.placeholder = String(selected.find(t => Object.hasOwn(t.set ?? {}, name)).set[name]);
+            label.append(input);
+            return label;
+        });
+        elements.measurement.replaceChildren(...labels);
+    }
+    for (const input of document.querySelectorAll('#measurement input, #notes input, #notes button')) {
+        input.disabled = busy;
+    }
+}
+
+function addMetadataRow() {
+    const row = document.createElement('div');
+    row.className = 'metadata-row';
+    for (const placeholder of ['Имя поля', 'Значение']) {
+        const input = document.createElement('input');
+        input.placeholder = placeholder;
+        input.setAttribute('aria-label', placeholder);
+        input.addEventListener('input', () => input.setCustomValidity(''));
+        row.append(input);
+    }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary';
+    remove.textContent = 'Удалить';
+    remove.onclick = () => row.remove();
+    row.append(remove);
+    elements.metadata.append(row);
+}
+
+function resetInputs() {
+    elements.metadata.replaceChildren();
+    addMetadataRow();
+    elements.notes.open = false;
+    delete elements.measurement.dataset.key;
+}
+
+function readMetadata() {
+    const metadata = Object.create(null);
+    for (const row of elements.metadata.children) {
+        const [name, value] = row.querySelectorAll('input');
+        const key = name.value.trim();
+        const text = value.value.trim();
+        if (!key && !text) continue;
+        if (!key || !text || Object.hasOwn(metadata, key)) {
+            elements.notes.open = true;
+            const input = key && !text ? value : name;
+            input.setCustomValidity('Заполните оба поля. Имена не должны повторяться.');
+            input.reportValidity();
+            return null;
+        }
+        metadata[key] = text;
+    }
+    return metadata;
 }
 
 function roleNames(roles = []) {
@@ -146,7 +219,11 @@ function renderTransitions(template, state) {
         const condition = document.createElement('p');
         card.className = 'transition-item';
         heading.textContent = `${transition.on_event ? 'Событие ' + transition.on_event : actionTitle(transition.action)} → ${stateTitle(transition.to)}`;
-        condition.textContent = describeCondition(transition.condition);
+        const lines = [describeCondition(transition.condition)];
+        if (transition.after_condition) lines.push('После ввода: ' + describeCondition(transition.after_condition));
+        if (transition.action) lines.push('Роли: ' + roleNames(transition.roles ?? state.roles));
+        if (transition.set) lines.push('По умолчанию: ' + JSON.stringify(transition.set));
+        condition.textContent = lines.join('\n');
         card.append(heading, condition);
         return card;
     });
@@ -185,16 +262,13 @@ function render() {
     const actionIds = (template?.actions || []).filter(action => availableActions.has(action.id)).map(action => action.id);
     fillOptions(elements.action, actionIds, id => id, actionTitle);
     if (actionIds.includes(previousAction)) elements.action.value = previousAction;
-    renderMeasurement();
+    renderInputs(template, state, transitions);
     elements.start.disabled = busy || !template || !user || !!instance;
     elements.execute.disabled = busy || !user || !actionIds.length;
     elements.refresh.disabled = busy;
     elements.user.disabled = busy;
     elements.object.disabled = busy;
     elements.action.disabled = busy || !actionIds.length;
-    elements['action-hint'].textContent = state?.final ? 'Процесс завершён'
-        : state ? `Действия выполняет: ${roleNames(state.roles)}`
-            : template ? `Запуск разрешён: ${roleNames(template.create_roles)}` : '';
     renderObject();
 }
 
@@ -236,11 +310,21 @@ async function refreshInstances() {
 
 async function sendCommand(type) {
     const command = {type, user: elements.user.value, object: elements.object.value};
-    if (type === 'action') command.action = elements.action.value;
-    if (type === 'action' && !elements.measurement.hidden) {
-        if (!elements.value.reportValidity()) return;
-        command.value = elements.value.valueAsNumber;
+    if (type === 'action') {
+        command.action = elements.action.value;
+        const values = Object.create(null);
+        for (const input of elements.measurement.querySelectorAll('input')) {
+            if (input.type === 'text') input.value = input.value.trim();
+            if (!input.reportValidity()) return;
+            if (input.value !== '') {
+                values[input.dataset.parameter] = input.type === 'number' ? input.valueAsNumber : input.value.trim();
+            }
+        }
+        if (Object.keys(values).length) command.values = values;
     }
+    const metadata = readMetadata();
+    if (!metadata) return;
+    if (Object.keys(metadata).length) command.metadata = metadata;
     busy = true;
     render();
     try {
@@ -249,12 +333,18 @@ async function sendCommand(type) {
         });
         if (!response.ok) throw new Error(`Ошибка отправки команды: ${response.status}`);
         lastResult = await response.json();
-        if (lastResult.result === 'accepted') elements.value.value = '';
+        if (lastResult.result === 'accepted') resetInputs();
         elements['result-json'].textContent = JSON.stringify(lastResult, null, 2);
         elements.result.className = `result ${lastResult.result}`;
         elements.result.textContent = lastResult.result === 'accepted'
             ? `${type === 'start' ? 'Процесс запущен' : 'Действие выполнено'}. Текущее состояние: ${stateTitle(lastResult.state_after)}.`
             : `Команда ${lastResult.result === 'rejected' ? 'отклонена' : 'завершилась ошибкой'}. ${friendlyReason(lastResult.reason)}`;
+        if (lastResult.changes?.length) {
+            const parameters = classParameters(selectedObject().class);
+            const summary = lastResult.changes.map(({parameter, before, after}) =>
+                (parameters.get(parameter)?.title || parameter) + ': ' + formatValue(before) + ' → ' + formatValue(after));
+            elements.result.textContent += ' ' + summary.join(' · ');
+        }
         await refreshInstances();
     } catch (error) {
         elements.result.className = 'result error';
@@ -285,16 +375,21 @@ async function loadModel() {
 }
 
 elements.object.addEventListener('change', () => {
-    elements.value.value = '';
+    resetInputs();
     lastResult = null;
     render();
     showCurrentStatus();
 });
 elements.action.addEventListener('change', () => {
-    elements.value.value = '';
-    renderMeasurement();
+    resetInputs();
+    render();
 });
-elements.user.addEventListener('change', render);
+elements.user.addEventListener('change', () => {
+    resetInputs();
+    render();
+});
+elements['add-field'].addEventListener('click', addMetadataRow);
+resetInputs();
 elements.start.addEventListener('click', () => sendCommand('start'));
 elements.execute.addEventListener('click', () => sendCommand('action'));
 elements.refresh.addEventListener('click', () => refreshInstances().catch(error => {

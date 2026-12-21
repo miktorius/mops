@@ -16,7 +16,7 @@
 {"type":"action","user":"gromov","object":"ДК-25","action":"test","metadata":{"date":"2026-05-04"}}
 {"type":"action","user":"gromov","object":"БП-19","action":"measure","value":58,"metadata":{"date":"2026-05-04"}}
 {"type":"action","user":"gromov","object":"БП-19","action":"report","metadata":{"date":"2026-05-04","defect":"Падение ёмкости АКБ"}}
-{"type":"action","user":"gromov","object":"БП-19","action":"replace","value":96,"metadata":{"date":"2026-05-04","work":"Замена и зарядка АКБ"}}
+{"type":"action","user":"gromov","object":"БП-19","action":"replace","values":{"capacity":96},"metadata":{"date":"2026-05-04","work":"Замена и зарядка АКБ"}}
 {"type":"action","user":"gromov","object":"БП-19","action":"test","metadata":{"date":"2026-05-04"}}
 {"type":"action","user":"gromov","object":"ИВЛ-5108","action":"recheck","metadata":{"date":"2026-05-04"}}
 {"type":"action","user":"gromov","object":"ИВЛ-5108","action":"sign","metadata":{"date":"2026-05-04","work":"Проверены подача объёма и датчик. Выявлено снижение ёмкости АКБ, проведены замена и зарядка","parts":"Аккумуляторный модуль БП-19 — 1 шт."}}

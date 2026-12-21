@@ -1,5 +1,6 @@
 package ru.spbsetu.moipis.model;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.math.BigDecimal;
@@ -39,7 +40,9 @@ public final class Model {
             @JsonProperty("default") Object defaultValue,
             @JsonProperty("quantity_min") Integer quantityMin,
             @JsonProperty("quantity_max") Integer quantityMax,
-            boolean owned
+            boolean owned,
+            String reverse,
+            Boolean writable
     ) {
     }
 
@@ -69,16 +72,24 @@ public final class Model {
             List<Predicate> predicates,
             List<State> states,
             List<Transition> transitions,
-            @JsonProperty("include_subclasses") boolean includeSubclasses
+            @JsonProperty("include_subclasses") boolean includeSubclasses,
+            @JsonProperty("update_roles") List<String> updateRoles
     ) {
         public Template(String process, String title, String classId, List<String> createRoles,
                         List<Action> actions, List<Predicate> predicates, List<State> states,
                         List<Transition> transitions) {
-            this(process, title, classId, createRoles, actions, predicates, states, transitions, false);
+            this(process, title, classId, createRoles, actions, predicates, states, transitions, false, null);
         }
     }
 
-    public record Action(String id, String title, String write) {
+    public record Action(
+            String id,
+            String title,
+            @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY) List<String> write
+    ) {
+        public Action {
+            write = write == null ? List.of() : List.copyOf(write);
+        }
     }
 
     public record State(
@@ -114,8 +125,20 @@ public final class Model {
             List<List<String>> condition,
             @JsonProperty("on_event") String onEvent,
             String source,
-            List<Emission> emit
+            List<Emission> emit,
+            List<String> roles,
+            List<String> sources,
+            Map<String, Object> set,
+            @JsonProperty("after_condition") List<List<String>> afterCondition
     ) {
+        public List<String> senders() {
+            if (source != null) return List.of(source);
+            return sources == null ? List.of() : sources;
+        }
+
+        public Map<String, Object> defaults() {
+            return set == null ? Map.of() : set;
+        }
     }
 
     /**

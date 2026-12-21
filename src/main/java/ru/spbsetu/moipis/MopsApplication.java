@@ -48,8 +48,11 @@ public class MopsApplication {
         if (entry.command() instanceof Map<?, ?> command) {
             trigger = String.valueOf(command.containsKey("action") ? command.get("action") : command.get("type"));
         }
-        var change = entry.change();
-        String values = change == null ? "" : " | " + change.parameter() + " " + change.before() + " -> " + change.after();
+        var values = new StringBuilder();
+        for (var change : entry.changes()) {
+            values.append(" | ").append(change.parameter()).append(" ")
+                    .append(change.before()).append(" -> ").append(change.after());
+        }
         System.out.printf("%s %s %s | %s -> %s%s | %s%n", entry.kind(), entry.object(), trigger,
                 entry.stateBefore(), entry.stateAfter(), values, entry.result());
     }

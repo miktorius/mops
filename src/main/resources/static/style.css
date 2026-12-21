@@ -357,15 +357,44 @@ summary:focus-visible {
     width: 280px;
 }
 
-#measurement[hidden] {
-    display: none;
+.action-bar > label:first-child { width: min(100%, 340px); }
+#measurement { display: contents; }
+
+#notes {
+    margin-top: 16px;
+    color: #43597c;
+    font-size: 13px;
 }
 
-#value {
+#notes p { margin: 8px 0; }
+
+.metadata-row {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) minmax(130px, 3fr) auto;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.metadata-row button { padding: 6px 12px; }
+
+#measurement input,
+.metadata-row input {
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    color: inherit;
     padding: 10px 12px;
     border: 1px solid #aab9cf;
     border-radius: 9px;
     font: inherit;
+}
+
+#measurement input:focus,
+.metadata-row input:focus { outline: 2px solid #c1d2ff; }
+
+@media (max-width: 560px) {
+    .metadata-row { grid-template-columns: 1fr auto; }
+    .metadata-row input:first-child { grid-column: span 2; }
 }
 
 .action-bar .muted {

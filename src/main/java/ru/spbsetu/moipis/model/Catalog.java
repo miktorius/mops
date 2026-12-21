@@ -8,7 +8,6 @@ import ru.spbsetu.moipis.model.Model.State;
 import ru.spbsetu.moipis.model.Model.Template;
 import ru.spbsetu.moipis.model.Model.User;
 
-import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -75,17 +74,17 @@ public final class Catalog {
         return null;
     }
 
-    public void updateNumber(String objectId, String parameter, BigDecimal value) {
+    public ObjectState state(String objectId) {
         DomainObject object = objects.get(objectId);
-        Parameter definition = parameters(object.classId()).get(parameter);
-        requireNumeric(definition, parameter);
-        if ("integer".equals(definition.type()) && value.stripTrailingZeros().scale() > 0) {
-            throw new IllegalArgumentException("Expected integer: " + parameter);
+        return new ObjectState(object, parameters(object.classId()));
+    }
+
+    public void commit(ObjectState state) {
+        DomainObject previous = state.original();
+        if (objects.get(previous.id()) != previous) {
+            throw new IllegalStateException("Stale object: " + previous.id());
         }
-        var values = new LinkedHashMap<>(object.values());
-        values.put(parameter, value);
-        objects.put(objectId, new DomainObject(objectId, object.classId(),
-                Collections.unmodifiableMap(values), object.links()));
+        objects.put(previous.id(), state.snapshot());
     }
 
     public Collection<DomainObject> objects() {
@@ -126,6 +125,7 @@ public final class Catalog {
     // Only owned parameters create process links. Ordinary associations remain directed.
     private void bindCompositions() {
         Map<String, String> owners = new LinkedHashMap<>();
+        Map<String, String> reverse = new LinkedHashMap<>();
         for (DomainObject object : objects.values()) {
             for (Parameter parameter : parameters(object.classId()).values()) {
                 if (!parameter.owned()) continue;
@@ -135,6 +135,7 @@ public final class Catalog {
                             || !isA(objects.get(child).classId(), parameter.type())) {
                         throw new IllegalArgumentException("Invalid member of " + object.id() + "." + parameter.id() + ": " + id);
                     }
+                    reverse.put(child, parameter.reverse() == null ? "owner" : parameter.reverse());
                     if (owners.putIfAbsent(child, object.id()) != null) {
                         throw new IllegalArgumentException("Repeated owned member: " + child);
                     }
@@ -151,7 +152,7 @@ public final class Catalog {
                     addLink(links, parameter.id(), ids.stream().map(String.class::cast).toList());
                 }
             }
-            if (owners.containsKey(id)) addLink(links, "owner", List.of(owners.get(id)));
+            if (owners.containsKey(id)) addLink(links, reverse.get(id), List.of(owners.get(id)));
             return links.isEmpty() ? object : new DomainObject(id, object.classId(), object.values(),
                     Collections.unmodifiableMap(links));
         });
@@ -190,9 +191,23 @@ public final class Catalog {
         return value;
     }
 
-    private static void requireNumeric(Parameter definition, String name) {
-        if (definition == null || !Set.of("integer", "decimal").contains(definition.type())) {
-            throw new IllegalArgumentException("Expected numeric parameter: " + name);
+    private void validateWrites(Template template, String classId) {
+        var parameters = parameters(classId);
+        for (var action : index(template.actions(), Model.Action::id).values()) {
+            if (new HashSet<>(action.write()).size() != action.write().size()) {
+                throw new IllegalArgumentException("Duplicate write target: " + action.id());
+            }
+            for (String id : action.write()) {
+                ObjectState.requireWritable(parameters.get(id), id, template.updateRoles() == null);
+            }
+        }
+        for (var transition : list(template.transitions())) {
+            if (transition.set() == null) continue;
+            transition.set().forEach((id, value) -> {
+                Parameter parameter = parameters.get(id);
+                ObjectState.requireWritable(parameter, id, false);
+                ObjectState.typedValue(parameter, value);
+            });
         }
     }
 
@@ -204,16 +219,14 @@ public final class Catalog {
             if (templates.putIfAbsent(template.classId(), template) != null) {
                 throw new IllegalArgumentException("Multiple templates for class: " + template.classId());
             }
-            for (var action : index(template.actions(), Model.Action::id).values()) {
-                if (action.write() != null) {
-                    requireNumeric(parameters(template.classId()).get(action.write()), action.write());
-                }
-            }
-
             long initialStateCount = list(template.states()).stream().filter(State::initial).count();
             if (initialStateCount != 1) {
                 throw new IllegalArgumentException("Exactly one initial state required: " + template.process());
             }
+        }
+        for (String id : classes.keySet()) {
+            Template template = template(id);
+            if (template != null) validateWrites(template, id);
         }
     }
 
@@ -232,6 +245,9 @@ public final class Catalog {
             parameters.putAll(resolveParameters(objectClass.parent(), visiting));
         }
         for (Parameter parameter : list(objectClass.parameters())) {
+            if (parameter.reverse() != null && (!parameter.owned() || parameter.reverse().isBlank())) {
+                throw new IllegalArgumentException("Invalid reverse link: " + parameter.id());
+            }
             if (parameter.owned() && (!isComposition(parameter) || !classes.containsKey(parameter.type())
                     || "owner".equals(parameter.id()))) {
                 throw new IllegalArgumentException("Invalid owned parameter: " + parameter.id());

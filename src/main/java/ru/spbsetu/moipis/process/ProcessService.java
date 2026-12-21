@@ -6,7 +6,8 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.UUID;
@@ -33,7 +34,7 @@ public final class ProcessService {
             message = mapper.readValue(source, Object.class);
         } catch (RuntimeException exception) {
             var result = new Result(UUID.randomUUID(), null, "command", null, source, null, null,
-                    null, null, "error", "Invalid JSON command", null);
+                    null, null, "error", "Invalid JSON command", List.of());
             audit.write(result);
             return result;
         }
@@ -62,10 +63,10 @@ public final class ProcessService {
         String stateBefore = state(object);
         String status = "accepted";
         String reason = null;
-        ProcessEngine.Change change = null;
+        List<ProcessEngine.Change> changes = List.of();
         try {
             var execution = execute.get();
-            change = execution.change();
+            changes = execution.changes();
             for (var emitted : execution.events()) {
                 queue.addLast(new Pending(emitted, id));
             }
@@ -77,7 +78,7 @@ public final class ProcessService {
             reason = exception.getMessage();
         }
         var result = new Result(id, parentId, event == null ? "command" : "event", event,
-                message, user, object, stateBefore, state(object), status, reason, change);
+                message, user, object, stateBefore, state(object), status, reason, changes);
         audit.write(result);
         return result;
     }
@@ -90,17 +91,28 @@ public final class ProcessService {
         if (fields.containsKey("metadata") && !(fields.get("metadata") instanceof Map<?, ?>)) {
             throw new IllegalArgumentException("Expected metadata object");
         }
-        BigDecimal value = null;
-        if (fields.containsKey("value")) {
-            if (!type.equals("action") || !(fields.get("value") instanceof Number number)) {
-                throw new IllegalArgumentException("Expected numeric action value");
-            }
-            value = new BigDecimal(number.toString());
+        boolean single = fields.containsKey("value");
+        boolean multiple = fields.containsKey("values");
+        if ((single || multiple) && (!"action".equals(type) || single && multiple)) {
+            throw new IllegalArgumentException("Use either value or values with an action");
         }
-
+        if (single && fields.get("value") == null) throw new IllegalArgumentException("Missing value");
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (multiple) {
+            if (!(fields.get("values") instanceof Map<?, ?> entries)) {
+                throw new IllegalArgumentException("Expected values object");
+            }
+            entries.forEach((key, value) -> {
+                if (!(key instanceof String id) || id.isBlank() || value == null) {
+                    throw new IllegalArgumentException("Invalid parameter or value");
+                }
+                values.put(id, value);
+            });
+        }
+        var inputs = new ProcessEngine.Inputs(fields.get("value"), values);
         return switch (type) {
             case "start" -> new Start(user, object);
-            case "action" -> new Action(user, object, required(message, "action"), value);
+            case "action" -> new Action(user, object, required(message, "action"), inputs);
             default -> throw new IllegalArgumentException("Unknown command type: " + type);
         };
     }
@@ -137,8 +149,14 @@ public final class ProcessService {
             @JsonProperty("state_after") String stateAfter,
             String result,
             String reason,
-            ProcessEngine.Change change
-    ) {}
+            List<ProcessEngine.Change> changes
+    ) {
+        // Keep the 3-2 single-measurement response for existing clients.
+        @JsonProperty("change")
+        public ProcessEngine.Change change() {
+            return changes.size() == 1 ? changes.getFirst() : null;
+        }
+    }
 
     public sealed interface Command permits Start, Action {
         ProcessEngine.Execution execute(ProcessEngine engine);
@@ -147,14 +165,14 @@ public final class ProcessService {
     public record Start(String user, String object) implements Command {
         @Override
         public ProcessEngine.Execution execute(ProcessEngine engine) {
-            return engine.execute("start", user, object, null, null);
+            return engine.execute("start", user, object, null);
         }
     }
 
-    public record Action(String user, String object, String action, BigDecimal value) implements Command {
+    public record Action(String user, String object, String action, ProcessEngine.Inputs inputs) implements Command {
         @Override
         public ProcessEngine.Execution execute(ProcessEngine engine) {
-            return engine.execute("action", user, object, action, value);
+            return engine.execute("action", user, object, action, inputs);
         }
     }
 }

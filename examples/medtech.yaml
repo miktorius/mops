@@ -7,7 +7,7 @@ classes:
       - {id: manufacturer, title: Изготовитель, type: string}
       - {id: year, title: Год выпуска, type: integer}
       - {id: location, title: Место размещения, type: string}
-      - {id: deviation, title: 'Отклонение объёма, %', type: decimal}
+      - {id: deviation, writable: true, title: 'Отклонение объёма, %', type: decimal}
       - {id: sensor, title: Датчик кислорода, type: oxygen_sensor, owned: true, quantity_min: 1, quantity_max: 1}
       - {id: battery, title: АКБ, type: power_unit, owned: true, quantity_min: 1, quantity_max: 1}
   - id: stationary
@@ -16,22 +16,24 @@ classes:
     parameters:
       - {id: model, type: string, title: Модель, default: Авента-М}
       - {id: manufacturer, type: string, title: Изготовитель, default: АО «УПЗ»}
-      - {id: deviation, title: 'Отклонение объёма, %', type: decimal, min: 0, max: 10}
+      - {id: deviation, writable: true, title: 'Отклонение объёма, %', type: decimal, min: 0, max: 10}
   - id: portable
     title: Портативный ИВЛ
     parent: ventilator
     parameters:
       - {id: model, type: string, title: Модель, default: АИВЛ-Д}
       - {id: manufacturer, type: string, title: Изготовитель, default: АО «ПО „УОМЗ“»}
-      - {id: deviation, title: 'Отклонение объёма, %', type: decimal, min: 0, max: 15}
+      - {id: deviation, writable: true, title: 'Отклонение объёма, %', type: decimal, min: 0, max: 15}
   - id: oxygen_sensor
     title: Датчик кислорода
     parameters:
-      - {id: error, title: 'Погрешность, %', type: decimal, min: 0, max: 3}
+      - {id: error, writable: true, title: 'Погрешность, %', type: decimal, min: 0, max: 3}
   - id: power_unit
     title: Блок резервного питания
     parameters:
-      - {id: capacity, title: 'Остаточная ёмкость, %', type: integer, min: 80, max: 100}
+      # БП-19 обозначает блок. Номер сменного модуля в исходном журнале не указан.
+      - {id: module, title: Номер модуля, type: string, writable: true, default: Не указан}
+      - {id: capacity, writable: true, title: 'Остаточная ёмкость, %', type: integer, min: 80, max: 100}
 
 objects:
   - id: ИВЛ-4012
@@ -66,13 +68,16 @@ processes:
     class: ventilator
     include_subclasses: true
     create_roles: [engineer]
+    update_roles: [engineer]
     states:
       - {id: operating, title: В эксплуатации, initial: true, roles: [engineer]}
+      - {id: requested, title: Заявка на ремонт, roles: [engineer]}
       - {id: service, title: Обслуживание, roles: [engineer]}
       - {id: repair, title: Устранение дефектов, roles: [engineer]}
       - {id: review, title: Приёмка, roles: [clinic]}
     actions:
       - {id: begin, title: Начать ТО и записать отклонение, write: deviation}
+      - {id: request, title: Подать заявку на ремонт}
       - {id: adjust, title: Устранить отклонение и повторить замер, write: deviation}
       - {id: recheck, title: Подтвердить устранение дефектов}
       - {id: sign, title: Работы выполнил}
@@ -86,18 +91,28 @@ processes:
       - {id: battery_ok, parameter: battery.capacity, operator: in_range, aggregate: all}
       - {id: sensor_ready, process: sensor, field: state, operator: '=', value: ready, aggregate: all}
       - {id: battery_ready, process: battery, field: state, operator: '=', value: ready, aggregate: all}
+      - {id: sensor_fault, process: sensor, field: state, operator: '=', value: fault, aggregate: all}
+      - {id: battery_fault, process: battery, field: state, operator: '=', value: fault, aggregate: all}
       - {id: sensor_tested, process: sensor, field: last_action, operator: '=', value: test, aggregate: all}
       - {id: battery_tested, process: battery, field: last_action, operator: '=', value: test, aggregate: all}
     transitions:
+      - {from: operating, action: request, roles: [clinic], to: requested}
+      - {from: operating, on_event: defect, sources: [sensor, battery], to: requested}
+      - from: requested
+        action: begin
+        to: repair
+        condition:
+          - [complete_sensor, complete_battery, sensor_ready, battery_ready]
+          - [complete_sensor, complete_battery, sensor_fault, battery_ready]
+          - [complete_sensor, complete_battery, sensor_ready, battery_fault]
+        emit: [{event: check, to: sensor}, {event: check, to: battery}]
       - from: operating
         action: begin
         to: service
         condition: [[complete_sensor, complete_battery, sensor_ready, battery_ready]]
         emit: [{event: check, to: sensor}, {event: check, to: battery}]
-      - {from: service, on_event: defect, source: sensor, to: repair}
-      - {from: service, on_event: defect, source: battery, to: repair}
-      - {from: repair, on_event: defect, source: sensor, to: repair}
-      - {from: repair, on_event: defect, source: battery, to: repair}
+      - {from: service, on_event: defect, sources: [sensor, battery], to: repair}
+      - {from: repair, on_event: defect, sources: [sensor, battery], to: repair}
       - {from: service, action: adjust, to: service, condition: [[not volume_ok]]}
       - {from: repair, action: adjust, to: repair, condition: [[not volume_ok]]}
       - {from: repair, action: recheck, to: service, condition: [[volume_ok, sensor_ok, battery_ok, sensor_ready, battery_ready]]}
@@ -115,46 +130,72 @@ processes:
     title: Проверка датчика кислорода
     class: oxygen_sensor
     create_roles: [engineer]
+    update_roles: [engineer]
     states:
       - {id: ready, title: В работе, initial: true, roles: [engineer]}
       - {id: checking, title: Проверка, roles: [engineer]}
       - {id: measured, title: Погрешность измерена, roles: [engineer]}
       - {id: fault, title: Нужна калибровка, roles: [engineer]}
     actions:
+      - {id: breakdown, title: Сбой при эксплуатации, write: error}
       - {id: measure, title: Измерить погрешность, write: error}
       - {id: test, title: Подтвердить испытание}
       - {id: inspect, title: Завершить только осмотр}
       - {id: report, title: Сообщить о дефекте}
       - {id: calibrate, title: Откалибровать и повторить замер, write: error}
     predicates:
+      - {id: repairing, process: owner, field: state, operator: '=', value: repair, aggregate: all}
+      - {id: in_use, process: owner, field: state, operator: '=', value: operating, aggregate: all}
       - {id: accurate, parameter: error, operator: in_range}
     transitions:
       - {from: ready, on_event: check, source: owner, to: checking}
+      - {from: fault, on_event: check, source: owner, to: fault}
+      - from: ready
+        action: breakdown
+        to: fault
+        condition: [[in_use]]
+        after_condition: [[not accurate]]
+        emit: [{event: defect, to: owner}]
       - {from: checking, action: measure, to: measured}
       - {from: measured, action: test, to: ready, condition: [[accurate]]}
       - {from: measured, action: inspect, to: ready, condition: [[accurate]]}
       - {from: measured, action: report, to: fault, condition: [[not accurate]], emit: [{event: defect, to: owner}]}
-      - {from: fault, action: calibrate, to: measured}
+      - {from: fault, action: calibrate, to: measured, condition: [[repairing]]}
 
   - process: battery_check
     title: Проверка блока резервного питания
     class: power_unit
     create_roles: [engineer]
+    update_roles: [engineer]
     states:
       - {id: ready, title: В работе, initial: true, roles: [engineer]}
       - {id: checking, title: Проверка, roles: [engineer]}
       - {id: measured, title: Ёмкость измерена, roles: [engineer]}
       - {id: fault, title: Неисправность АКБ, roles: [engineer]}
     actions:
+      - {id: breakdown, title: Сбой при эксплуатации, write: capacity}
       - {id: measure, title: Измерить ёмкость, write: capacity}
       - {id: test, title: Подтвердить испытание}
       - {id: report, title: Сообщить о дефекте}
-      - {id: replace, title: Заменить АКБ и повторить замер, write: capacity}
+      - {id: replace, title: Заменить модуль и повторить замер, write: [capacity, module]}
     predicates:
+      - {id: repairing, process: owner, field: state, operator: '=', value: repair, aggregate: all}
+      - {id: in_use, process: owner, field: state, operator: '=', value: operating, aggregate: all}
       - {id: charged, parameter: capacity, operator: in_range}
     transitions:
       - {from: ready, on_event: check, source: owner, to: checking}
+      - {from: fault, on_event: check, source: owner, to: fault}
+      - from: ready
+        action: breakdown
+        to: fault
+        condition: [[in_use]]
+        after_condition: [[not charged]]
+        emit: [{event: defect, to: owner}]
       - {from: checking, action: measure, to: measured}
       - {from: measured, action: test, to: ready, condition: [[charged]]}
       - {from: measured, action: report, to: fault, condition: [[not charged]], emit: [{event: defect, to: owner}]}
-      - {from: fault, action: replace, to: measured}
+      - from: fault
+        action: replace
+        to: measured
+        condition: [[repairing]]
+        set: {module: Не указан}
