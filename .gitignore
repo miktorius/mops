@@ -36,8 +36,28 @@ out/
 ### VS Code ###
 .vscode/
 
-# Runtime audit logs
-/logs/
+### Local tooling ###
+# Editor/assistant config: holds machine-specific paths and API keys, keep it out of the repo
+opencode.json
 
-# macOS directory metadata
+# Local overrides and secrets
+.env
+.env.*
+!.env.example
+
+### Python (optional helper scripts) ###
+.venv/
+__pycache__/
+*.py[cod]
+
+### Runtime artifacts ###
+# Audit logs and diagnostics; the default log path is logs/processes.jsonl
+/logs/
+*.jsonl
+*.log
+*.hprof
+
+### OS metadata ###
 .DS_Store
+Thumbs.db
+desktop.ini
